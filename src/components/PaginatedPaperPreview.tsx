@@ -5,7 +5,6 @@ import {
   measureDomLayoutGeometry,
   PageSliceSpec,
 } from '../utils/paginationLayout';
-import { PrintConfidentialShell } from './PrintConfidentialShell';
 import { FileText } from 'lucide-react';
 
 interface PaginatedPaperPreviewProps {
@@ -23,7 +22,166 @@ interface PaginatedPaperPreviewProps {
 }
 
 const INTERACTIVE_SELECTOR = 'button, a, [role="button"], li[title], div[title], td[title]';
-const CONF_BAND_VISUAL_PX = 16;
+const CONF_BAND_VISUAL_PX = 20;
+
+interface PruneAndAnchorResult {
+  interactiveMap: Map<HTMLElement, HTMLElement>;
+  anchorClone: HTMLElement | null;
+  origAnchorTopPx: number;
+}
+
+function pruneClonedPageSlice(
+  origRoot: HTMLElement,
+  cloneRoot: HTMLElement,
+  srcTop: number,
+  rectScaleY: number,
+  sliceStartPx: number,
+  sliceEndPx: number,
+  isLastPage: boolean,
+  activeTableElement: HTMLTableElement | null
+): PruneAndAnchorResult {
+  const interactiveMap = new Map<HTMLElement, HTMLElement>();
+  let anchorClone: HTMLElement | null = null;
+  let origAnchorTopPx = sliceStartPx;
+  let bestAnchorDelta = Number.POSITIVE_INFINITY;
+
+  const tryPickAnchor = (origEl: HTMLElement, cloneEl: HTMLElement, topPx: number, bottomPx: number, priorityBoost = 0) => {
+    if (bottomPx <= sliceStartPx + 0.5) return;
+    if (!isLastPage && topPx >= sliceEndPx - 0.5) return;
+    if (topPx < sliceStartPx - 2) return;
+    const score = topPx - sliceStartPx + priorityBoost;
+    if (score < bestAnchorDelta) {
+      bestAnchorDelta = score;
+      anchorClone = cloneEl;
+      origAnchorTopPx = topPx;
+    }
+  };
+
+  const pruneTableElement = (origTbl: HTMLTableElement, cloneTbl: HTMLTableElement) => {
+    const isSyncedActiveTbl = activeTableElement !== null && origTbl === activeTableElement;
+    const pairs: Array<[HTMLElement, HTMLElement]> = [];
+    const len = Math.min(origTbl.children.length, cloneTbl.children.length);
+    for (let i = 0; i < len; i++) {
+      pairs.push([origTbl.children[i] as HTMLElement, cloneTbl.children[i] as HTMLElement]);
+    }
+
+    for (const [origSec, cloneSec] of pairs) {
+      const secTag = origSec.tagName;
+      if (secTag === 'COLGROUP' || secTag === 'COL' || secTag === 'STYLE') continue;
+      if (secTag === 'THEAD') {
+        const sr = origSec.getBoundingClientRect();
+        const sBottom = (sr.bottom - srcTop) / rectScaleY;
+        if (isSyncedActiveTbl || sBottom <= sliceStartPx + 0.5) {
+          cloneSec.remove();
+        } else {
+          const sTop = (sr.top - srcTop) / rectScaleY;
+          if (!isLastPage && sTop >= sliceEndPx - 0.5) {
+            cloneSec.remove();
+          } else {
+            tryPickAnchor(origSec, cloneSec, sTop, sBottom, 0.25);
+          }
+        }
+        continue;
+      }
+
+      if (secTag === 'TBODY' || secTag === 'TFOOT') {
+        const trPairs: Array<[HTMLElement, HTMLElement]> = [];
+        const trLen = Math.min(origSec.children.length, cloneSec.children.length);
+        for (let r = 0; r < trLen; r++) {
+          trPairs.push([origSec.children[r] as HTMLElement, cloneSec.children[r] as HTMLElement]);
+        }
+        for (const [origTr, cloneTr] of trPairs) {
+          const trRect = origTr.getBoundingClientRect();
+          if (trRect.height === 0 && trRect.width === 0) continue;
+          const trTop = (trRect.top - srcTop) / rectScaleY;
+          const trBottom = (trRect.bottom - srcTop) / rectScaleY;
+          if (trBottom <= sliceStartPx + 1.5 && trTop < sliceStartPx - 1) {
+            cloneTr.remove();
+          } else if (!isLastPage && trTop >= sliceEndPx - 0.5) {
+            cloneTr.remove();
+          } else {
+            tryPickAnchor(origTr, cloneTr, trTop, trBottom, isSyncedActiveTbl ? -0.5 : 0);
+          }
+        }
+        if (cloneSec.children.length === 0) {
+          cloneSec.remove();
+        }
+      }
+    }
+  };
+
+  const walkAndPrune = (origEl: HTMLElement, cloneEl: HTMLElement) => {
+    if (origEl.matches && origEl.matches(INTERACTIVE_SELECTOR)) {
+      interactiveMap.set(cloneEl, origEl);
+    }
+
+    const pairs: Array<[HTMLElement, HTMLElement]> = [];
+    const len = Math.min(origEl.children.length, cloneEl.children.length);
+    for (let i = 0; i < len; i++) {
+      pairs.push([origEl.children[i] as HTMLElement, cloneEl.children[i] as HTMLElement]);
+    }
+
+    for (const [origChild, cloneChild] of pairs) {
+      const tag = origChild.tagName;
+      if (tag === 'STYLE' || tag === 'COLGROUP' || tag === 'COL' || tag === 'SCRIPT') continue;
+
+      const rect = origChild.getBoundingClientRect();
+      if (rect.height === 0 && rect.width === 0) {
+        walkAndPrune(origChild, cloneChild);
+        continue;
+      }
+
+      const topPx = (rect.top - srcTop) / rectScaleY;
+      const bottomPx = (rect.bottom - srcTop) / rectScaleY;
+
+      if (bottomPx <= sliceStartPx + 0.5) {
+        cloneChild.remove();
+        continue;
+      }
+      if (!isLastPage && topPx >= sliceEndPx - 0.5) {
+        cloneChild.remove();
+        continue;
+      }
+
+      if (tag === 'TABLE') {
+        // Still map interactive elements inside kept rows
+        const origInteractives = Array.from(origChild.querySelectorAll(INTERACTIVE_SELECTOR)) as HTMLElement[];
+        const cloneInteractives = Array.from(cloneChild.querySelectorAll(INTERACTIVE_SELECTOR)) as HTMLElement[];
+        const intLen = Math.min(origInteractives.length, cloneInteractives.length);
+        for (let k = 0; k < intLen; k++) {
+          interactiveMap.set(cloneInteractives[k], origInteractives[k]);
+        }
+        pruneTableElement(origChild as HTMLTableElement, cloneChild as HTMLTableElement);
+        tryPickAnchor(origChild, cloneChild, topPx, bottomPx, 1);
+        continue;
+      }
+
+      const spansTop = topPx < sliceStartPx - 0.5;
+      const spansBottom = !isLastPage && bottomPx > sliceEndPx + 0.5;
+      if ((spansTop || spansBottom) && origChild.children.length > 0) {
+        if (origChild.matches && origChild.matches(INTERACTIVE_SELECTOR)) {
+          interactiveMap.set(cloneChild, origChild);
+        }
+        walkAndPrune(origChild, cloneChild);
+      } else {
+        // Keep intact and wire interactive descendant map
+        if (origChild.matches && origChild.matches(INTERACTIVE_SELECTOR)) {
+          interactiveMap.set(cloneChild, origChild);
+        }
+        const origInteractives = Array.from(origChild.querySelectorAll(INTERACTIVE_SELECTOR)) as HTMLElement[];
+        const cloneInteractives = Array.from(cloneChild.querySelectorAll(INTERACTIVE_SELECTOR)) as HTMLElement[];
+        const intLen = Math.min(origInteractives.length, cloneInteractives.length);
+        for (let k = 0; k < intLen; k++) {
+          interactiveMap.set(cloneInteractives[k], origInteractives[k]);
+        }
+        tryPickAnchor(origChild, cloneChild, topPx, bottomPx, 0.5);
+      }
+    }
+  };
+
+  walkAndPrune(origRoot, cloneRoot);
+  return { interactiveMap, anchorClone, origAnchorTopPx };
+}
 
 function buildSyncedRepeatedThead(
   origTbl: HTMLTableElement,
@@ -175,6 +333,7 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
   const sourceRef = useRef<HTMLDivElement | null>(null);
   const cardBodySlotRefs = useRef<Array<HTMLDivElement | null>>([]);
   const isMeasuringRef = useRef<boolean>(false);
+  const lastLayoutKeyRef = useRef<string>('');
   const [stageWidth, setStageWidth] = useState<number>(960);
   const [slices, setSlices] = useState<PageSliceSpec[]>([]);
   const [contentHeightPx, setContentHeightPx] = useState<number>(0);
@@ -249,47 +408,56 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
         }
       }
       const nextContentScale = nextContentWidth > usableWidthPx + 2 ? usableWidthPx / nextContentWidth : 1;
-      const nextEffectiveUsableHeight = Math.floor(usableHeightPx / nextContentScale);
+      const nextEffectiveUsableHeight = Math.max(240, Math.floor((usableHeightPx - 6) / nextContentScale));
 
-      setContentHeightPx(raw.totalHeight);
-      setContentWidthPx(nextContentWidth);
-      if (forceSinglePage) {
-        setSlices([
-          {
-            pageIndex: 0,
-            sliceStartPx: 0,
-            sliceEndPx: raw.totalHeight,
-            bodySliceHeightPx: raw.totalHeight,
-            repeatDocHeader: false,
-            activeTableAtStart: null,
-            repeatedTopHeightPx: 0,
-            headerGapPx: 0,
-            tableBorders: [],
-          },
-        ]);
-        return;
+      const nextSlices = forceSinglePage
+        ? [
+            {
+              pageIndex: 0,
+              sliceStartPx: 0,
+              sliceEndPx: raw.totalHeight,
+              bodySliceHeightPx: raw.totalHeight,
+              repeatDocHeader: false,
+              activeTableAtStart: null,
+              repeatedTopHeightPx: 0,
+              headerGapPx: 0,
+              tableBorders: [],
+            },
+          ]
+        : computePageSlices(
+            raw,
+            nextEffectiveUsableHeight,
+            1,
+            1,
+            nextContentWidth
+          );
+
+      const layoutKey = `${raw.totalHeight}|${nextContentWidth}|${nextSlices
+        .map((s) => `${s.sliceStartPx}-${s.sliceEndPx}-${s.repeatedTopHeightPx}`)
+        .join(',')}`;
+      if (layoutKey !== lastLayoutKeyRef.current) {
+        lastLayoutKeyRef.current = layoutKey;
+        setContentHeightPx(raw.totalHeight);
+        setContentWidthPx(nextContentWidth);
+        setSlices(nextSlices);
       }
-      const nextSlices = computePageSlices(
-        raw,
-        nextEffectiveUsableHeight,
-        1,
-        1,
-        nextContentWidth
-      );
-      setSlices(nextSlices);
     } finally {
       isMeasuringRef.current = false;
     }
   }, [usableHeightPx, usableWidthPx, forceSinglePage]);
 
-  // Recompute whenever content, orientation, paperSize, or refreshKey changes
+  const totalPages = Math.max(1, slices.length);
+  const isMultiPage = totalPages > 1;
+
+  // Recompute whenever content, orientation, paperSize, single/multi-page mount, or refreshKey changes
   useLayoutEffect(() => {
+    let disposed = false;
     let rafId = 0;
     const schedule = () => {
-      if (isMeasuringRef.current) return;
+      if (disposed || isMeasuringRef.current) return;
       if (rafId) cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
-        recomputeSlices();
+        if (!disposed) recomputeSlices();
       });
     };
 
@@ -302,14 +470,18 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
       ro.observe(srcEl);
     }
 
+    if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
+      (document as any).fonts.ready.then(() => schedule()).catch(() => {});
+    }
+    const settleTimer = window.setTimeout(() => schedule(), 150);
+
     return () => {
+      disposed = true;
       if (rafId) cancelAnimationFrame(rafId);
+      window.clearTimeout(settleTimer);
       if (ro) ro.disconnect();
     };
-  }, [recomputeSlices, paperSize, orientation, effectiveMarginMm, refreshKey]);
-
-  const totalPages = Math.max(1, slices.length);
-  const isMultiPage = totalPages > 1;
+  }, [recomputeSlices, paperSize, orientation, effectiveMarginMm, refreshKey, isMultiPage]);
 
   // Populate cloned page cards whenever multi-page slices update
   useLayoutEffect(() => {
@@ -318,23 +490,36 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
     if (!srcEl) return;
 
     const sourceTables = Array.from(srcEl.querySelectorAll('table')) as HTMLTableElement[];
-    const sourceInteractiveEls = Array.from(srcEl.querySelectorAll(INTERACTIVE_SELECTOR)) as HTMLElement[];
+    const srcRect = srcEl.getBoundingClientRect();
+    const rectScaleY =
+      srcEl.offsetHeight > 0 && srcRect.height > 0 ? srcRect.height / srcEl.offsetHeight : 1;
 
     slices.forEach((slice, idx) => {
       const slot = cardBodySlotRefs.current[idx];
       if (!slot) return;
       slot.innerHTML = '';
 
+      const isLastPage = idx === slices.length - 1;
       const scaleHost = document.createElement('div');
+      scaleHost.className = 'paginated-scale-host';
       scaleHost.style.width = `${effectiveContentWidthPx}px`;
       scaleHost.style.position = 'relative';
       scaleHost.style.fontFamily = 'Arial, sans-serif';
+      scaleHost.style.setProperty(
+        '--paginated-print-zoom',
+        contentScale < 0.999 ? contentScale.toFixed(4) : '1'
+      );
+      scaleHost.style.setProperty(
+        '--paginated-print-min-h',
+        `${Math.floor((sheetInnerHeightPx - 14) / contentScale)}px`
+      );
       if (contentScale < 0.999) {
         scaleHost.style.transform = `scale(${contentScale})`;
         scaleHost.style.transformOrigin = 'top left';
       }
 
       const pageInner = document.createElement('div');
+      pageInner.className = 'paginated-page-inner';
       pageInner.setAttribute('data-paginated-export-page', String(idx));
       pageInner.style.width = `${effectiveContentWidthPx}px`;
       pageInner.style.minHeight = `${Math.floor(sheetInnerHeightPx / contentScale)}px`;
@@ -344,6 +529,7 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
       pageInner.style.position = 'relative';
       pageInner.style.background = '#ffffff';
       pageInner.style.fontFamily = 'Arial, sans-serif';
+      pageInner.style.lineHeight = '1.45';
 
       const confFontSize = `${(11 / contentScale).toFixed(2)}px`;
       const confPadPx = `${(4 / contentScale).toFixed(2)}px`;
@@ -383,13 +569,14 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
 
       const bodyFrame = document.createElement('div');
       bodyFrame.style.width = `${effectiveContentWidthPx}px`;
-      bodyFrame.style.height = `${slice.bodySliceHeightPx}px`;
+      bodyFrame.style.height = isLastPage ? 'auto' : `${slice.bodySliceHeightPx}px`;
       bodyFrame.style.position = 'relative';
       bodyFrame.style.overflow = 'visible';
 
       const bodyViewport = document.createElement('div');
+      bodyViewport.className = 'paginated-body-viewport';
       bodyViewport.style.width = `${effectiveContentWidthPx}px`;
-      bodyViewport.style.height = `${slice.bodySliceHeightPx}px`;
+      bodyViewport.style.height = isLastPage ? 'auto' : `${slice.bodySliceHeightPx}px`;
       bodyViewport.style.overflowX = 'visible';
       bodyViewport.style.overflowY = 'hidden';
       bodyViewport.style.position = 'relative';
@@ -397,10 +584,13 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
       const bodyClone = srcEl.cloneNode(true) as HTMLElement;
       bodyClone.removeAttribute('id');
       bodyClone.style.width = `${effectiveContentWidthPx}px`;
-      bodyClone.style.marginTop = `${-slice.sliceStartPx}px`;
+      bodyClone.style.marginTop = '0px';
       bodyClone.style.pointerEvents = 'auto';
 
-      // Lock the cloned body table to the exact same colgroup + width + fixed layout as the repeated thead
+      const activeOrigTbl =
+        syncedTableMeta !== null ? sourceTables[syncedTableMeta.tableIndex] || null : null;
+
+      // Lock the cloned body table to the exact same colgroup + width + fixed layout as the repeated thead BEFORE pruning
       if (syncedTableMeta) {
         const cloneTables = Array.from(bodyClone.querySelectorAll('table')) as HTMLTableElement[];
         const targetBodyTbl = cloneTables[syncedTableMeta.tableIndex];
@@ -425,13 +615,24 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
         }
       }
 
-      // Forward clicks on cloned interactive elements back to live React DOM
-      const cloneInteractiveEls = Array.from(bodyClone.querySelectorAll(INTERACTIVE_SELECTOR)) as HTMLElement[];
-      cloneInteractiveEls.forEach((el, elIdx) => {
-        el.addEventListener('click', (ev) => {
+      // Prune all DOM nodes completely above sliceStartPx (and below sliceEndPx on non-last pages)
+      // so preceding tables can never accumulate height drift into PDF or Preview slices
+      const { interactiveMap, anchorClone, origAnchorTopPx } = pruneClonedPageSlice(
+        srcEl,
+        bodyClone,
+        srcRect.top,
+        rectScaleY,
+        slice.sliceStartPx,
+        slice.sliceEndPx,
+        isLastPage,
+        activeOrigTbl
+      );
+
+      // Forward clicks on kept cloned interactive elements back to live React DOM
+      interactiveMap.forEach((targetLive, cloneEl) => {
+        cloneEl.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          const targetLive = sourceInteractiveEls[elIdx];
-          if (targetLive) targetLive.click();
+          targetLive.click();
         });
       });
 
@@ -492,6 +693,24 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
 
       scaleHost.appendChild(pageInner);
       slot.appendChild(scaleHost);
+
+      // Recalibrate vertical offset after live DOM insertion using the first kept visible anchor element
+      if (anchorClone && anchorClone.isConnected) {
+        const viewportRect = bodyViewport.getBoundingClientRect();
+        const renderedScaleY =
+          effectiveContentWidthPx > 0 && viewportRect.width > 0
+            ? viewportRect.width / effectiveContentWidthPx
+            : 1;
+        const anchorRect = anchorClone.getBoundingClientRect();
+        const currentOffsetPx = (anchorRect.top - viewportRect.top) / (renderedScaleY || 1);
+        const desiredOffsetPx = Math.max(0, origAnchorTopPx - slice.sliceStartPx);
+        const adjustMarginTop = desiredOffsetPx - currentOffsetPx;
+        if (Number.isFinite(adjustMarginTop)) {
+          bodyClone.style.marginTop = `${adjustMarginTop.toFixed(2)}px`;
+        }
+      } else if (slice.sliceStartPx === 0) {
+        bodyClone.style.marginTop = '0px';
+      }
     });
   }, [isMultiPage, slices, usableWidthPx, sheetInnerHeightPx, effectiveContentWidthPx, contentScale, refreshKey]);
 
@@ -519,30 +738,113 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
       data-paginated-usable-height={usableHeightPx}
       data-paginated-vertical-margin-mm={verticalMarginMm}
       data-paginated-preserve-colors={preserveColors ? 'true' : 'false'}
-      className="bg-slate-200/80 dark:bg-slate-950/75 border border-slate-300/80 dark:border-slate-800 rounded-2xl p-3 sm:p-5 overflow-x-auto print:bg-white print:border-none print:p-0 print:overflow-visible"
+      className={`${isMultiPage ? 'paginated-has-multipage ' : ''}paginated-preview-stage bg-slate-200/80 dark:bg-slate-950/75 border border-slate-300/80 dark:border-slate-800 rounded-2xl p-3 sm:p-5 overflow-x-auto print:bg-white! print:border-none print:rounded-none print:p-0 print:overflow-visible`}
     >
       <style>{`
+        .paginated-preview-stage,
+        .paginated-preview-stage *,
+        .paginated-preview-doc,
+        .paginated-preview-doc * {
+          -webkit-text-size-adjust: 100% !important;
+          text-size-adjust: 100% !important;
+        }
         .paginated-preview-doc,
         .paginated-preview-doc * {
           font-family: Arial, sans-serif !important;
+        }
+        .paginated-preview-doc,
+        .paginated-page-inner {
+          line-height: 1.45;
         }
         .paginated-preview-doc .overflow-x-auto {
           overflow: visible !important;
         }
         @media print {
+          .paginated-preview-stage {
+            background: #ffffff !important;
+            border: none !important;
+            border-radius: 0 !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            overflow: visible !important;
+          }
           .paginated-offscreen-source {
-            position: static !important;
-            left: auto !important;
-            top: auto !important;
+            display: none !important;
+          }
+          .paginated-print-pages-stack {
+            display: block !important;
+            gap: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            print-color-adjust: exact !important;
+            -webkit-print-color-adjust: exact !important;
+          }
+          .paginated-print-page-item {
+            display: block !important;
+            width: 100% !important;
+            height: auto !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+          }
+          .paginated-print-page-item[data-is-last-page="false"] {
+            page-break-after: always !important;
+            break-after: page !important;
+          }
+          .paginated-print-page-item[data-is-last-page="true"] {
+            page-break-after: auto !important;
+            break-after: auto !important;
+          }
+          .paginated-print-outer-fit {
+            width: 100% !important;
+            height: auto !important;
+            margin: 0 !important;
+            padding: 0 !important;
+          }
+          .paginated-print-sheet {
+            transform: none !important;
+            width: 100% !important;
+            height: auto !important;
+            min-height: 0 !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            border: none !important;
+            border-radius: 0 !important;
+            box-shadow: none !important;
+            overflow: visible !important;
+            background: #ffffff !important;
+            print-color-adjust: exact !important;
+            -webkit-print-color-adjust: exact !important;
+          }
+          .paginated-print-slot {
+            display: block !important;
             width: 100% !important;
             height: auto !important;
             overflow: visible !important;
-            z-index: auto !important;
-            pointer-events: auto !important;
           }
-          .paginated-offscreen-source > div {
-            width: 100% !important;
-            max-width: 100% !important;
+          .paginated-scale-host {
+            transform: none !important;
+            zoom: var(--paginated-print-zoom, 1) !important;
+            margin: 0 auto !important;
+          }
+          .paginated-page-inner {
+            min-height: var(--paginated-print-min-h, auto) !important;
+          }
+          .paginated-body-viewport {
+            overflow-x: visible !important;
+            overflow-y: hidden !important;
+          }
+          .paginated-print-page-item[data-is-last-page="true"] .paginated-body-viewport {
+            height: auto !important;
+            overflow-y: hidden !important;
+          }
+          .paginated-preview-doc table {
+            table-layout: auto;
+          }
+          .paginated-preview-doc table.table-fixed,
+          .paginated-preview-doc table[style*="table-layout: fixed"] {
+            table-layout: fixed !important;
           }
         }
       `}</style>
@@ -571,10 +873,10 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
               width: `${scaledPageWidth}px`,
               height: `${Math.round(singlePageSheetHeight * fitScale)}px`,
             }}
-            className="relative print:w-full! print:h-auto!"
+            className="paginated-print-outer-fit relative"
           >
             <div
-              className="bg-white text-black border border-slate-300 rounded-xl shadow-2xl origin-top-left print:transform-none! print:w-full! print:min-h-0! print:border-none print:shadow-none print:p-0!"
+              className="paginated-print-sheet bg-white text-black border border-slate-300 rounded-xl shadow-2xl origin-top-left"
               style={{
                 width: `${pageWidthPx}px`,
                 minHeight: `${pageHeightPx}px`,
@@ -589,16 +891,16 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
                   display: 'flex',
                   justifyContent: 'center',
                 }}
-                className="print:w-full! print:block!"
+                className="paginated-print-slot"
               >
                 <div
                   style={{
                     width: `${Math.min(usableWidthPx, Math.round(effectiveContentWidthPx * contentScale))}px`,
-                    height: contentScale < 0.999 ? `${singlePageScaledContentHeight}px` : undefined,
+                    height: forceSinglePage ? `${singlePageScaledContentHeight}px` : undefined,
                     overflowX: 'visible',
-                    overflowY: contentScale < 0.999 ? 'hidden' : 'visible',
+                    overflowY: forceSinglePage ? 'hidden' : 'visible',
                   }}
-                  className="print:w-full! print:h-auto! print:overflow-visible!"
+                  className="print:w-auto! print:h-auto! print:overflow-visible!"
                 >
                   <div
                     data-paginated-export-page="0"
@@ -611,8 +913,10 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
                       transform: contentScale < 0.999 ? `scale(${contentScale})` : undefined,
                       transformOrigin: 'top left',
                       backgroundColor: '#ffffff',
-                    }}
-                    className="print:transform-none! print:w-full! print:min-h-0!"
+                      '--paginated-print-zoom': contentScale < 0.999 ? contentScale.toFixed(4) : '1',
+                      '--paginated-print-min-h': `${Math.floor((sheetInnerHeightPx - 14) / contentScale)}px`,
+                    } as React.CSSProperties}
+                    className="paginated-scale-host paginated-page-inner"
                   >
                     <div
                       data-conf-banner="true"
@@ -637,6 +941,7 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
                           boxSizing: 'border-box',
                           padding: '2px 5px 8px 3px',
                           fontFamily: 'Arial, sans-serif',
+                          lineHeight: 1.45,
                         }}
                       >
                         {children}
@@ -662,9 +967,9 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
         </div>
       ) : (
         <>
-          {/* Hidden unscaled source (used by ResizeObserver & native print) */}
+          {/* Hidden unscaled source (used strictly by ResizeObserver & preview slicing; never printed) */}
           <div
-            className="paginated-offscreen-source"
+            className="paginated-offscreen-source print:hidden"
             style={{
               position: 'fixed',
               left: 0,
@@ -676,29 +981,32 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
               zIndex: -999,
             }}
           >
-            <PrintConfidentialShell showOnScreen={false}>
-              <div
-                ref={sourceRef}
-                id={elementId}
-                data-pdf-preserve-colors={preserveColors ? 'true' : undefined}
-                className="paginated-preview-doc bg-white text-black print:w-full!"
-                style={{
-                  width: `${effectiveContentWidthPx}px`,
-                  boxSizing: 'border-box',
-                  padding: '2px 5px 8px 3px',
-                  fontFamily: 'Arial, sans-serif',
-                }}
-              >
-                {children}
-              </div>
-            </PrintConfidentialShell>
+            <div
+              ref={sourceRef}
+              id={elementId}
+              data-pdf-preserve-colors={preserveColors ? 'true' : undefined}
+              className="paginated-preview-doc bg-white text-black print:w-full!"
+              style={{
+                width: `${effectiveContentWidthPx}px`,
+                boxSizing: 'border-box',
+                padding: '2px 5px 8px 3px',
+                fontFamily: 'Arial, sans-serif',
+                lineHeight: 1.45,
+              }}
+            >
+              {children}
+            </div>
           </div>
 
-          {/* Visible Multi-Page Paper Stack */}
-          <div className="flex flex-col items-center gap-5 print:hidden">
+          {/* Visible Multi-Page Paper Stack (used 1:1 by both screen preview and native browser print) */}
+          <div className="paginated-print-pages-stack flex flex-col items-center gap-5">
             {slices.map((slice, idx) => (
-              <div key={slice.pageIndex} className="flex flex-col items-center gap-1.5">
-                <div className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 bg-white/80 dark:bg-slate-800/90 px-3 py-0.5 rounded-full border border-slate-300 dark:border-slate-700 shadow-2xs">
+              <div
+                key={slice.pageIndex}
+                data-is-last-page={idx === totalPages - 1 ? 'true' : 'false'}
+                className="paginated-print-page-item flex flex-col items-center gap-1.5"
+              >
+                <div className="print:hidden text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 bg-white/80 dark:bg-slate-800/90 px-3 py-0.5 rounded-full border border-slate-300 dark:border-slate-700 shadow-2xs">
                   Page {idx + 1} of {totalPages}
                 </div>
                 <div
@@ -706,10 +1014,10 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
                     width: `${scaledPageWidth}px`,
                     height: `${Math.round(pageHeightPx * fitScale)}px`,
                   }}
-                  className="relative"
+                  className="paginated-print-outer-fit relative"
                 >
                   <div
-                    className="bg-white text-black border border-slate-300 rounded-xl shadow-2xl origin-top-left overflow-hidden relative"
+                    className="paginated-print-sheet bg-white text-black border border-slate-300 rounded-xl shadow-2xl origin-top-left overflow-hidden relative"
                     style={{
                       width: `${pageWidthPx}px`,
                       height: `${pageHeightPx}px`,
@@ -722,7 +1030,7 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
                       ref={(el) => {
                         cardBodySlotRefs.current[idx] = el;
                       }}
-                      className="paginated-preview-doc"
+                      className="paginated-preview-doc paginated-print-slot"
                       style={{
                         width: `${usableWidthPx}px`,
                         height: `${sheetInnerHeightPx}px`,
@@ -732,7 +1040,7 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
                       }}
                     />
                     <div
-                      className="absolute bottom-1 right-4 text-[9px] font-semibold text-slate-400 select-none"
+                      className="print:hidden absolute bottom-1 right-4 text-[9px] font-semibold text-slate-400 select-none"
                       style={{ fontFamily: 'Arial, sans-serif' }}
                     >
                       Page {idx + 1} / {totalPages}

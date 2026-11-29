@@ -22,15 +22,8 @@ export interface ExportElementToPdfOptions {
   preserveColors?: boolean;
 }
 
-let cachedSheetCount = -1;
-let cachedCssText = '';
-let cachedRootVarsCss = '';
-
 function getSameOriginCssText(): string {
   const sheets = document.styleSheets;
-  if (sheets.length === cachedSheetCount && cachedCssText) {
-    return cachedCssText;
-  }
   const chunks: string[] = [];
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i];
@@ -44,13 +37,10 @@ function getSameOriginCssText(): string {
       // Skip cross-origin stylesheets (e.g., Google Fonts) safely
     }
   }
-  cachedSheetCount = sheets.length;
-  cachedCssText = chunks.join('\n');
-  return cachedCssText;
+  return chunks.join('\n');
 }
 
 function getRootCssVariablesCss(): string {
-  if (cachedRootVarsCss) return cachedRootVarsCss;
   const computed = getComputedStyle(document.documentElement);
   const vars: string[] = ['--tw-border-style: solid;'];
   for (let i = 0; i < computed.length; i++) {
@@ -61,9 +51,19 @@ function getRootCssVariablesCss(): string {
     }
   }
   const baseFontSize = computed.fontSize || '16px';
-  const baseLineHeight = computed.lineHeight || '1.5';
-  cachedRootVarsCss = `:root, html, body { ${vars.join(' ')} font-size: ${baseFontSize}; line-height: ${baseLineHeight}; }`;
-  return cachedRootVarsCss;
+  const rawLineHeight = computed.lineHeight || '1.5';
+  const parsedFs = parseFloat(baseFontSize);
+  const parsedLh = parseFloat(rawLineHeight);
+  // CRITICAL: getComputedStyle().lineHeight resolves to px (e.g. "24px"). Emitting a px
+  // length on :root/body breaks inherited line-height on smaller pt/px tables (e.g. 9.5pt),
+  // inflating every table row by 2-5px and drifting past page slice bounds. Convert back to unitless ratio.
+  const unitlessLineHeight =
+    rawLineHeight.endsWith('px') && parsedFs > 0 && parsedLh > 0
+      ? (parsedLh / parsedFs).toFixed(4).replace(/\.?0+$/, '')
+      : rawLineHeight && !rawLineHeight.endsWith('px')
+        ? rawLineHeight
+        : '1.5';
+  return `:root, html, body { ${vars.join(' ')} font-size: ${baseFontSize}; line-height: ${unitlessLineHeight}; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }`;
 }
 
 function inlineLoadedImages(srcRoot: HTMLElement, cloneRoot: HTMLElement) {
@@ -144,6 +144,8 @@ async function captureViaNativeForeignObject(
   bodyEl.style.overflow = 'hidden';
   bodyEl.style.background = '#ffffff';
   bodyEl.style.fontFamily = 'Arial, sans-serif';
+  bodyEl.style.setProperty('-webkit-text-size-adjust', '100%');
+  bodyEl.style.setProperty('text-size-adjust', '100%');
 
   const sheetClone = renderSheet.cloneNode(true) as HTMLElement;
   bodyEl.appendChild(sheetClone);
@@ -243,6 +245,8 @@ function buildBaseCssRules(shouldPreserveColors: boolean): string {
     ? `
       .pdf-export-sheet, .pdf-export-sheet * {
         font-family: Arial, sans-serif !important;
+        -webkit-text-size-adjust: 100% !important;
+        text-size-adjust: 100% !important;
       }
       .pdf-export-sheet {
         background: #ffffff !important;
@@ -281,6 +285,8 @@ function buildBaseCssRules(shouldPreserveColors: boolean): string {
     : `
       .pdf-export-sheet, .pdf-export-sheet * {
         font-family: Arial, sans-serif !important;
+        -webkit-text-size-adjust: 100% !important;
+        text-size-adjust: 100% !important;
       }
       .pdf-export-sheet {
         background: #ffffff !important;

@@ -24,6 +24,7 @@ import { exportAirmenTemplateExcel, normalizeDateToISO } from '../utils/csvExpor
 import { isJcoRank } from '../utils/seniority';
 import { getCurrentUserSession } from '../utils/authSession';
 import { formatRank } from '../utils/rankFormatter';
+import { findActiveOtherOfficeConflict, getActiveOfficeCode, getMasterUserId } from '../firebase';
 
 interface BulkImportAirmenModalProps {
   isOpen: boolean;
@@ -381,6 +382,9 @@ export const BulkImportAirmenModal: React.FC<BulkImportAirmenModalProps> = ({
       }
     });
 
+    const currentOfficeCode = getActiveOfficeCode();
+    const activeMasterId = getMasterUserId();
+
     return rawRows.map((row) => {
       const errors: string[] = [];
       const warnings: string[] = [];
@@ -417,6 +421,14 @@ export const BulkImportAirmenModal: React.FC<BulkImportAirmenModalProps> = ({
         const displayBd = row.bdNo.replace(/^BD\/?/i, '').trim();
         if (fileBdCount[normBd] > 1) {
           errors.push(`Duplicate BD No ${displayBd} appears multiple times in this file`);
+        }
+        if (normBd !== activeMasterId && normBd !== '48456') {
+          const crossOfficeConflict = findActiveOtherOfficeConflict(normBd, currentOfficeCode);
+          if (crossOfficeConflict) {
+            errors.push(
+              `BD No ${displayBd} is already an Active member in "${crossOfficeConflict.officeName}" (cannot belong to two offices unless Posted Out)`
+            );
+          }
         }
         const existingMatch = existingByBd.get(normBd);
         if (existingMatch) {

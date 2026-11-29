@@ -7,7 +7,13 @@ import {
   isMasterProtectedUser,
   MASTER_OWNER_USER_ID,
 } from '../utils/authSession';
-import { updateOfficeTelemetryUserCount, doesOfficeHaveFlights } from '../firebase';
+import {
+  updateOfficeTelemetryUserCount,
+  doesOfficeHaveFlights,
+  findActiveOtherOfficeConflict,
+  getActiveOfficeCode,
+  getMasterUserId,
+} from '../firebase';
 import { getAvailableTrades } from '../utils/tradeList';
 
 interface UserManagementTabProps {
@@ -42,6 +48,7 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
 
   const [isAddingUser, setIsAddingUser] = useState(false);
   const [newUser, setNewUser] = useState({ bdNo: '', name: '', rank: '', mobileNo: '', role: 'USER' as UserLoginRole, password: '' });
+  const [userFormError, setUserFormError] = useState('');
 
   const isAdmin =
     userSessionRole === 'SUPER_ADMIN' ||
@@ -149,17 +156,31 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
     setEditMobile(user.airman?.mobileNo || user.mobileNo || '');
     
     setIsEditingProfile(false);
+    setUserFormError('');
   };
 
   const closeProfile = () => {
     setSelectedUser(null);
     setIsEditingProfile(false);
+    setUserFormError('');
   };
 
   const handleAddUser = () => {
+    setUserFormError('');
     const cleanNewBd = newUser.bdNo.trim().replace(/^BD\/?/i, '');
     if (!cleanNewBd || !newUser.name.trim()) return;
-    if (cleanNewBd === MASTER_OWNER_USER_ID) return; // Never overwrite Master Owner 48456
+    if (cleanNewBd === MASTER_OWNER_USER_ID || cleanNewBd === getMasterUserId()) {
+      setUserFormError('Protected Master Admin ID cannot be added manually.');
+      return;
+    }
+
+    const crossOfficeConflict = findActiveOtherOfficeConflict(cleanNewBd, getActiveOfficeCode());
+    if (crossOfficeConflict) {
+      setUserFormError(
+        `BD/${cleanNewBd} is currently an Active member in "${crossOfficeConflict.officeName}". An active member cannot belong to two offices unless Posted Out.`
+      );
+      return;
+    }
     
     const updatedDetailedUsers = [...detailedUsers];
     const newDetail: DetailedUserLogin = {
@@ -197,9 +218,19 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
   };
 
   const saveProfile = () => {
+    setUserFormError('');
     if (!selectedUser) return;
     if (isMasterProtectedUser(selectedUser.cleanBd, selectedUser.role, selectedUser.isProtected)) {
       return;
+    }
+    if (editStatus === 'ACTIVE') {
+      const conflict = findActiveOtherOfficeConflict(selectedUser.cleanBd, getActiveOfficeCode());
+      if (conflict) {
+        setUserFormError(
+          `BD/${selectedUser.cleanBd} is currently an Active member in "${conflict.officeName}". Cannot activate in two offices simultaneously.`
+        );
+        return;
+      }
     }
     
     const updatedDetailedUsers = [...detailedUsers];
@@ -286,6 +317,11 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
             <div className="max-w-3xl mx-auto space-y-6">
               
               <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 shadow-sm">
+                {userFormError && (
+                  <div className="mb-4 rounded-xl border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/30 px-4 py-3 text-xs font-bold text-red-700 dark:text-red-300">
+                    {userFormError}
+                  </div>
+                )}
                 <h3 className="text-xl font-black text-slate-900 dark:text-white mb-6 flex items-center gap-3">
                   <UserCog className="w-6 h-6 text-emerald-500" />
                   Profile Details
@@ -503,7 +539,7 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
                   <option value="SUPER_ADMIN">Super Admin</option>
                 </select>
               </div>
-              <button onClick={() => setIsAddingUser(true)} className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm transition-colors whitespace-nowrap">
+              <button onClick={() => { setUserFormError(''); setIsAddingUser(true); }} className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm transition-colors whitespace-nowrap">
                 Add New User
               </button>
             </div>
@@ -562,8 +598,13 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-fadeIn">
           <div className="bg-white dark:bg-slate-800 rounded-2xl p-6 max-w-sm w-full shadow-2xl border border-slate-200 dark:border-slate-700">
             <h4 className="text-base font-bold text-slate-900 dark:text-white mb-4">Add New User</h4>
+            {userFormError && (
+              <div className="mb-4 rounded-xl border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/30 px-3 py-2 text-xs font-bold text-red-700 dark:text-red-300">
+                {userFormError}
+              </div>
+            )}
             <div className="space-y-4">
-              <input type="text" inputMode="numeric" pattern="[0-9]*" placeholder="User ID (Only numbers)" value={newUser.bdNo} onChange={e => setNewUser({...newUser, bdNo: e.target.value.replace(/[^0-9]/g, '')})} className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2 text-sm text-slate-900 dark:text-white outline-none focus:border-emerald-500 font-mono" />
+              <input type="text" inputMode="numeric" pattern="[0-9]*" placeholder="User ID (Only numbers)" value={newUser.bdNo} onChange={e => { setUserFormError(''); setNewUser({...newUser, bdNo: e.target.value.replace(/[^0-9]/g, '')}); }} className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2 text-sm text-slate-900 dark:text-white outline-none focus:border-emerald-500 font-mono" />
               <input type="text" placeholder="Name" value={newUser.name} onChange={e => setNewUser({...newUser, name: e.target.value})} className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2 text-sm text-slate-900 dark:text-white outline-none focus:border-emerald-500" />
               <input type="text" placeholder="Rank" value={newUser.rank} onChange={e => setNewUser({...newUser, rank: e.target.value})} className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2 text-sm text-slate-900 dark:text-white outline-none focus:border-emerald-500" />
               <input type="text" placeholder="Mobile No" value={newUser.mobileNo} onChange={e => setNewUser({...newUser, mobileNo: e.target.value})} className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2 text-sm text-slate-900 dark:text-white outline-none focus:border-emerald-500" />
@@ -575,7 +616,7 @@ export const UserManagementTab: React.FC<UserManagementTabProps> = ({
               <input type="text" inputMode="numeric" pattern="[0-9]*" placeholder="User Login Portal PIN (Optional, only numbers)" value={newUser.password} onChange={e => setNewUser({...newUser, password: e.target.value.replace(/[^0-9]/g, '')})} className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2 text-sm text-slate-900 dark:text-white outline-none focus:border-emerald-500 font-mono" />
             </div>
             <div className="flex justify-end gap-3 mt-6">
-              <button onClick={() => setIsAddingUser(false)} className="px-4 py-2 text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl transition-colors">Cancel</button>
+              <button onClick={() => { setUserFormError(''); setIsAddingUser(false); }} className="px-4 py-2 text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl transition-colors">Cancel</button>
               <button onClick={handleAddUser} disabled={!newUser.bdNo || !newUser.name} className="px-4 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl disabled:opacity-50 transition-colors">Add User</button>
             </div>
           </div>

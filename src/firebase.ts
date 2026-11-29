@@ -2677,7 +2677,7 @@ export async function removeRegisteredOffice(officeCodeInput: string): Promise<v
   }
 }
 
-function isForeignOfficeLeakedInto155(a: any): boolean {
+export function isForeignOfficeLeakedInto155(a: any): boolean {
   if (!a || typeof a !== 'object') return false;
   const remarks = String(a.remarks || '').trim();
   if (remarks.startsWith('Approved Office Registration')) return true;
@@ -2687,6 +2687,35 @@ function isForeignOfficeLeakedInto155(a: any): boolean {
   }
   const idStr = String(a.id || '').trim();
   if (idStr.startsWith('off_')) return true;
+
+  const cleanBd = String(a.bdNo || a.userId || a.id || '')
+    .replace(/^BD\/?/i, '')
+    .replace(/[^0-9]/g, '')
+    .trim();
+  if (
+    cleanBd &&
+    cleanBd !== MASTER_USER_ID &&
+    cleanBd !== getMasterUserId() &&
+    cleanBd !== '48456' &&
+    cleanBd !== '53539919'
+  ) {
+    try {
+      const globalMap = getGlobalUserOfficeMap();
+      const entry = globalMap[cleanBd];
+      if (entry && entry.isPostedOut !== true && entry.active !== false) {
+        const entryCode = String(entry.officeCode || '').toUpperCase().trim();
+        if (
+          !entry.isDefault155 &&
+          entryCode &&
+          entryCode !== '155-UASU' &&
+          entryCode !== '155UASU' &&
+          entryCode !== '155-UASU-BAF'
+        ) {
+          return true;
+        }
+      }
+    } catch {}
+  }
   return false;
 }
 
@@ -3368,19 +3397,51 @@ export function registerUsersInGlobalOfficeDirectory(
       .replace(/^BD\/?/i, '')
       .replace(/[^0-9]/g, '')
       .trim();
-    if (!cleanBd || cleanBd === MASTER_USER_ID || cleanBd === '53539919') return;
+    if (!cleanBd || cleanBd === MASTER_USER_ID || cleanBd === getMasterUserId() || cleanBd === '48456' || cleanBd === '53539919') return;
 
     const existing = map[cleanBd];
-    const resolvedPin = String(u.pin || u.password || existing?.pin || cleanBd).trim();
-    const resolvedName = String(u.fullName || u.name || existing?.userName || 'Airman').trim();
-    const resolvedRank = String(u.rank || existing?.rank || 'LAC').trim();
-    const resolvedFlight = u.flightName !== undefined ? u.flightName : (existing?.flightName || (isDefault155 ? 'Admin' : ''));
-    const resolvedTrade = u.trade || existing?.trade || 'General';
-    const resolvedRole = u.role || existing?.role || 'USER';
+    const targetNormCode = isDefault155 || officeCode === '155UASU' || officeCode === '155-UASU-BAF' ? '155-UASU' : officeCode;
+    const existingCodeRaw = String(existing?.officeCode || '').toUpperCase().trim();
+    const existingNormCode = existing
+      ? existing.isDefault155 || existingCodeRaw === '155UASU' || existingCodeRaw === '155-UASU-BAF'
+        ? '155-UASU'
+        : existingCodeRaw
+      : '';
     const isPostedOut = isAirmanPostedOut(u);
+
+    // Strictly prevent hijacking an active member belonging to another office
+    if (
+      existing &&
+      existingNormCode &&
+      existingNormCode !== targetNormCode &&
+      existing.isPostedOut !== true &&
+      existing.active !== false
+    ) {
+      return;
+    }
+
+    if (isDefault155 && !isPostedOut) {
+      if (isForeignOfficeLeakedInto155(u)) return;
+      const customActiveMatch = scanCustomOfficeStoragesForActiveUser(cleanBd);
+      if (customActiveMatch && !customActiveMatch.isDefault155) {
+        return;
+      }
+    }
+
+    const sameOfficeExisting = existing && existingNormCode === targetNormCode ? existing : undefined;
+    const resolvedPin = String(u.pin || u.password || sameOfficeExisting?.pin || cleanBd).trim();
+    const resolvedName = String(u.fullName || u.name || sameOfficeExisting?.userName || 'Airman').trim();
+    const resolvedRank = String(u.rank || sameOfficeExisting?.rank || 'LAC').trim();
+    const resolvedFlight =
+      u.flightName !== undefined
+        ? u.flightName
+        : sameOfficeExisting?.flightName || (isDefault155 ? 'Admin' : '');
+    const resolvedTrade = u.trade || sameOfficeExisting?.trade || 'General';
+    const resolvedRole = u.role || sameOfficeExisting?.role || 'USER';
 
     const isSame =
       existing &&
+      existingNormCode === targetNormCode &&
       existing.userName === resolvedName &&
       existing.rank === resolvedRank &&
       (existing.flightName || '') === (resolvedFlight || '') &&
@@ -3485,7 +3546,7 @@ export function isUserPostedOutInOfficeStorage(
     } catch {}
   }
 
-  if ((isDefault155 || safeCode === '155-UASU') && Array.isArray(fallbackAirmen) && fallbackAirmen.length > 0) {
+  if ((isDefault155 || safeCode === '155-UASU') && isDefault155UasuOffice() && Array.isArray(fallbackAirmen) && fallbackAirmen.length > 0) {
     const fMatches = fallbackAirmen.filter((a: any) => {
       const aBd = String(a.bdNo || '')
         .replace(/^BD\/?/i, '')
@@ -3627,6 +3688,306 @@ function getDefault155OfficeProfile(): OfficeProfileData {
   };
 }
 
+function normalizeOfficeCodeForCompare(codeInput?: string): string {
+  const code = String(codeInput || '155-UASU').toUpperCase().trim();
+  if (!code || code === '155UASU' || code === '155_UASU' || code === '155-UASU-BAF') {
+    return '155-UASU';
+  }
+  return code;
+}
+
+function scanCustomOfficeStoragesForActiveUser(
+  cleanBd: string,
+  excludeOfficeCode?: string
+): GlobalUserOfficeEntry | null {
+  if (!cleanBd || typeof window === 'undefined' || !window.localStorage) return null;
+  const officesCache = getLocalMasterOfficesCache();
+  const removedCodes = new Set(getRemovedOfficeCodes().map((c) => normalizeOfficeCodeForCompare(c)));
+  const excludeNorm = excludeOfficeCode ? normalizeOfficeCodeForCompare(excludeOfficeCode) : '';
+
+  const candidateSafeCodes = new Set<string>();
+  for (let i = 0; i < window.localStorage.length; i++) {
+    const k = window.localStorage.key(i);
+    if (!k) continue;
+    if (k.startsWith('baf_detailed_user_logins__office_')) {
+      candidateSafeCodes.add(k.replace('baf_detailed_user_logins__office_', '').trim());
+    } else if (k.startsWith('baf_155_uasu_v2_db__office_')) {
+      candidateSafeCodes.add(k.replace('baf_155_uasu_v2_db__office_', '').trim());
+    } else if (k.startsWith('baf_local_db_v3__office_')) {
+      candidateSafeCodes.add(k.replace('baf_local_db_v3__office_', '').trim());
+    }
+  }
+
+  for (const safeCode of candidateSafeCodes) {
+    if (!safeCode) continue;
+    if (safeCode === '155-UASU' || safeCode === '155_UASU' || safeCode === '155UASU') continue;
+
+    const regOffice = Object.values(officesCache).find(
+      (r) =>
+        String(r.officeCode || r.firebaseConfig?.officeCode || '')
+          .toUpperCase()
+          .replace(/[^A-Z0-9_-]/g, '_') === safeCode
+    );
+    const officeCode = regOffice?.officeCode || safeCode;
+    const normCode = normalizeOfficeCodeForCompare(officeCode);
+    if (removedCodes.has(normCode)) continue;
+    if (excludeNorm && normCode === excludeNorm) continue;
+    if (isUserPostedOutInOfficeStorage(cleanBd, safeCode, false)) continue;
+
+    let foundRecord: any = null;
+    try {
+      const rawUsers = getRawLocalStorageItem(`baf_detailed_user_logins__office_${safeCode}`);
+      if (rawUsers) {
+        const users = JSON.parse(rawUsers);
+        if (Array.isArray(users)) {
+          foundRecord = users.find((u: any) => {
+            const uBd = String(u.bdNo || u.userId || '')
+              .replace(/^BD\/?/i, '')
+              .replace(/[^0-9]/g, '')
+              .trim();
+            return uBd === cleanBd && !isAirmanPostedOut(u);
+          });
+        }
+      }
+    } catch {}
+
+    if (!foundRecord) {
+      for (const dbKey of [`baf_155_uasu_v2_db__office_${safeCode}`, `baf_local_db_v3__office_${safeCode}`]) {
+        try {
+          const rawDb = getRawLocalStorageItem(dbKey);
+          if (rawDb) {
+            const parsedDb = JSON.parse(rawDb);
+            if (parsedDb && Array.isArray(parsedDb.airmen)) {
+              foundRecord = parsedDb.airmen.find((a: any) => {
+                const aBd = String(a.bdNo || '')
+                  .replace(/^BD\/?/i, '')
+                  .replace(/[^0-9]/g, '')
+                  .trim();
+                return aBd === cleanBd && !isAirmanPostedOut(a);
+              });
+              if (foundRecord) break;
+            }
+          }
+        } catch {}
+      }
+    }
+
+    if (foundRecord) {
+      let prof: any = null;
+      try {
+        const rawProf = getRawLocalStorageItem(`${OFFICE_PROFILE_STORAGE_KEY}__office_${safeCode}`);
+        prof = rawProf ? JSON.parse(rawProf) : null;
+      } catch {}
+      const officeName =
+        prof?.officeName || regOffice?.officeName || safeCode.replace(/_/g, ' ');
+      const officeLogo = normalizeOfficeLogoUrl(
+        prof?.officeLogo || regOffice?.officeLogo,
+        false
+      );
+      const officeSlogan = sanitizeOfficeSlogan(
+        prof?.officeSlogan ?? regOffice?.officeSlogan ?? '',
+        false
+      );
+      const officeBase =
+        prof?.officeBase || regOffice?.officeBase || 'BAF BASE ZHR';
+      const fbCfg =
+        regOffice?.firebaseConfig || buildAutoCloudFirebaseConfig(officeName, officeCode);
+
+      return {
+        bdNo: cleanBd,
+        userName: foundRecord.fullName || foundRecord.name || 'Airman',
+        rank: foundRecord.rank || 'LAC',
+        flightName: foundRecord.flightName || '',
+        trade: foundRecord.trade || 'General',
+        role: foundRecord.role || 'USER',
+        pin: String(foundRecord.pin || foundRecord.password || cleanBd),
+        officeCode,
+        officeName,
+        officeLogo,
+        officeSlogan,
+        officeBase,
+        isDefault155: false,
+        isPostedOut: false,
+        active: true,
+        officeConfig: {
+          officeName,
+          officeLogo,
+          officeSlogan,
+          officeBase,
+          officeCode,
+          firebaseConfig: fbCfg,
+        },
+        updatedAt: new Date().toISOString(),
+      };
+    }
+  }
+
+  return null;
+}
+
+export interface CrossOfficeConflict {
+  bdNo: string;
+  officeCode: string;
+  officeName: string;
+  source: string;
+}
+
+export function findActiveOtherOfficeConflict(
+  bdInput: string,
+  targetOfficeCodeInput?: string
+): CrossOfficeConflict | null {
+  const cleanBd = String(bdInput || '')
+    .replace(/^BD\/?/i, '')
+    .replace(/[^0-9]/g, '')
+    .trim();
+  if (
+    !cleanBd ||
+    cleanBd === MASTER_USER_ID ||
+    cleanBd === getMasterUserId() ||
+    cleanBd === '48456' ||
+    cleanBd === '53539919'
+  ) {
+    return null;
+  }
+
+  const targetCode = normalizeOfficeCodeForCompare(targetOfficeCodeInput || getActiveOfficeCode());
+  const removedCodes = new Set(getRemovedOfficeCodes().map((c) => normalizeOfficeCodeForCompare(c)));
+
+  // 1. Check Global User -> Office Directory
+  const globalMap = getGlobalUserOfficeMap();
+  const globalHit = globalMap[cleanBd];
+  if (globalHit && globalHit.isPostedOut !== true && globalHit.active !== false) {
+    const hitCode = globalHit.isDefault155
+      ? '155-UASU'
+      : normalizeOfficeCodeForCompare(globalHit.officeCode);
+    if (
+      hitCode &&
+      hitCode !== targetCode &&
+      !removedCodes.has(hitCode) &&
+      !isUserPostedOutInOfficeStorage(cleanBd, hitCode, hitCode === '155-UASU')
+    ) {
+      return {
+        bdNo: cleanBd,
+        officeCode: hitCode,
+        officeName: globalHit.officeName || hitCode,
+        source: 'global_directory',
+      };
+    }
+  }
+
+  // 2. Scan all custom office localStorage databases & user directories (excluding targetCode)
+  const customHit = scanCustomOfficeStoragesForActiveUser(cleanBd, targetCode);
+  if (customHit) {
+    return {
+      bdNo: cleanBd,
+      officeCode: normalizeOfficeCodeForCompare(customHit.officeCode),
+      officeName: customHit.officeName,
+      source: 'custom_storage',
+    };
+  }
+
+  // 3. If target is NOT 155-UASU, check Default 155 UASU BAF storage directly
+  if (targetCode !== '155-UASU' && !isUserPostedOutInOfficeStorage(cleanBd, '155-UASU', true)) {
+    const defProfile = getDefault155OfficeProfile();
+    for (const dbKey of ['baf_155_uasu_v2_db', 'baf_local_db_v3']) {
+      try {
+        const rawDb = getRawLocalStorageItem(dbKey);
+        if (rawDb) {
+          const parsedDb = JSON.parse(rawDb);
+          if (parsedDb && Array.isArray(parsedDb.airmen)) {
+            const match = parsedDb.airmen.find((a: any) => {
+              const aBd = String(a.bdNo || '')
+                .replace(/^BD\/?/i, '')
+                .replace(/[^0-9]/g, '')
+                .trim();
+              return aBd === cleanBd && !isAirmanPostedOut(a) && !isForeignOfficeLeakedInto155(a);
+            });
+            if (match) {
+              return {
+                bdNo: cleanBd,
+                officeCode: '155-UASU',
+                officeName: defProfile.officeName || '155 UASU BAF',
+                source: 'default_155_db',
+              };
+            }
+          }
+        }
+      } catch {}
+    }
+    try {
+      const raw155Users = getRawLocalStorageItem('baf_detailed_user_logins');
+      if (raw155Users) {
+        const users155 = JSON.parse(raw155Users);
+        if (Array.isArray(users155)) {
+          const uMatch = users155.find((u: any) => {
+            const uBd = String(u.bdNo || u.userId || '')
+              .replace(/^BD\/?/i, '')
+              .replace(/[^0-9]/g, '')
+              .trim();
+            return uBd === cleanBd && !isAirmanPostedOut(u) && !isForeignOfficeLeakedInto155(u);
+          });
+          if (uMatch) {
+            return {
+              bdNo: cleanBd,
+              officeCode: '155-UASU',
+              officeName: defProfile.officeName || '155 UASU BAF',
+              source: 'default_155_users',
+            };
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 4. Check Pending / Approved Office Registration Requests
+  const pendingReqs = getPendingOfficeRequestsLocal();
+  for (const req of pendingReqs) {
+    if (!req || req.status === 'REJECTED') continue;
+    const reqBd = String(req.bdNo || '').replace(/^BD\/?/i, '').replace(/[^0-9]/g, '').trim();
+    const reqCode = normalizeOfficeCodeForCompare(req.officeCode);
+    if (
+      reqBd === cleanBd &&
+      reqCode &&
+      reqCode !== targetCode &&
+      !removedCodes.has(reqCode) &&
+      !isUserPostedOutInOfficeStorage(cleanBd, reqCode, false)
+    ) {
+      return {
+        bdNo: cleanBd,
+        officeCode: reqCode,
+        officeName: req.officeName || reqCode,
+        source: 'office_registration',
+      };
+    }
+  }
+
+  // 5. Check Master Offices Cache adminBdNo
+  const officesCache = getLocalMasterOfficesCache();
+  for (const off of Object.values(officesCache)) {
+    if (!off) continue;
+    const offStatus = (off as any).status || (off.firebaseConfig as any)?.status;
+    const offCode = normalizeOfficeCodeForCompare(off.officeCode || off.firebaseConfig?.officeCode);
+    if (offStatus === 'REMOVED' || removedCodes.has(offCode) || offCode === targetCode) continue;
+    const adminBd = String(off.firebaseConfig?.adminBdNo || '')
+      .replace(/^BD\/?/i, '')
+      .replace(/[^0-9]/g, '')
+      .trim();
+    if (
+      adminBd === cleanBd &&
+      !isUserPostedOutInOfficeStorage(cleanBd, offCode, offCode === '155-UASU')
+    ) {
+      return {
+        bdNo: cleanBd,
+        officeCode: offCode,
+        officeName: off.officeName || offCode,
+        source: 'office_admin',
+      };
+    }
+  }
+
+  return null;
+}
+
 export function findOfficeByUserId(
   bdInput: string,
   fallbackAirmen: Array<{
@@ -3673,12 +4034,26 @@ export function findOfficeByUserId(
   const globalMap = getGlobalUserOfficeMap();
   if (globalMap[cleanBd]) {
     const hit = globalMap[cleanBd];
+    const isHit155 = Boolean(
+      hit.isDefault155 ||
+        normalizeOfficeCodeForCompare(hit.officeCode) === '155-UASU'
+    );
     const postedOutInHitOffice =
       hit.isPostedOut === true ||
       hit.active === false ||
-      isUserPostedOutInOfficeStorage(cleanBd, hit.officeCode, hit.isDefault155, fallbackAirmen);
+      isUserPostedOutInOfficeStorage(cleanBd, hit.officeCode, isHit155, fallbackAirmen);
 
     if (!postedOutInHitOffice) {
+      // If Global Map says 155-UASU, double-check local custom office storages in case a custom office created them locally
+      if (isHit155) {
+        const customOverride = scanCustomOfficeStoragesForActiveUser(cleanBd);
+        if (customOverride) {
+          globalMap[cleanBd] = customOverride;
+          saveGlobalUserOfficeMap(globalMap, false);
+          return customOverride;
+        }
+      }
+
       const officesCache = getLocalMasterOfficesCache();
       const matchedRegOffice = Object.values(officesCache).find(
         (r) =>
@@ -3711,12 +4086,6 @@ export function findOfficeByUserId(
             },
         };
       }
-      const isHit155 = Boolean(
-        hit.isDefault155 ||
-          String(hit.officeCode || '')
-            .toUpperCase()
-            .includes('155')
-      );
       return {
         ...hit,
         officeLogo: normalizeOfficeLogoUrl(
@@ -3727,91 +4096,15 @@ export function findOfficeByUserId(
     }
   }
 
-  // 2. Scan any custom office localStorage keys (`baf_detailed_user_logins__office_<CODE>` & `baf_local_db_v3__office_<CODE>`)
-  if (typeof window !== 'undefined' && window.localStorage) {
-    const officesCache = getLocalMasterOfficesCache();
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i);
-      if (!k) continue;
-      if (k.startsWith('baf_detailed_user_logins__office_')) {
-        const safeCode = k.replace('baf_detailed_user_logins__office_', '').trim();
-        if (!safeCode) continue;
-        if (isUserPostedOutInOfficeStorage(cleanBd, safeCode, false, fallbackAirmen)) {
-          continue;
-        }
-        try {
-          const rawUsers = getRawLocalStorageItem(k);
-          if (!rawUsers) continue;
-          const users = JSON.parse(rawUsers);
-          if (!Array.isArray(users)) continue;
-          const foundUser = users.find((u: any) => {
-            const uBd = String(u.bdNo || u.userId || '')
-              .replace(/^BD\/?/i, '')
-              .replace(/[^0-9]/g, '')
-              .trim();
-            return uBd === cleanBd && !isAirmanPostedOut(u);
-          });
-          if (foundUser) {
-            const rawProf = getRawLocalStorageItem(`${OFFICE_PROFILE_STORAGE_KEY}__office_${safeCode}`);
-            const prof = rawProf ? JSON.parse(rawProf) : null;
-            const regOffice = Object.values(officesCache).find(
-              (r) =>
-                String(r.officeCode || r.firebaseConfig?.officeCode || '')
-                  .toUpperCase()
-                  .replace(/[^A-Z0-9_-]/g, '_') === safeCode
-            );
-            const officeCode = regOffice?.officeCode || safeCode;
-            const officeName =
-              prof?.officeName || regOffice?.officeName || safeCode.replace(/_/g, ' ');
-            const officeLogo = normalizeOfficeLogoUrl(
-              prof?.officeLogo || regOffice?.officeLogo,
-              false
-            );
-            const officeSlogan = sanitizeOfficeSlogan(
-              prof?.officeSlogan ?? regOffice?.officeSlogan ?? '',
-              false
-            );
-            const officeBase =
-              prof?.officeBase || regOffice?.officeBase || 'BAF BASE ZHR';
-            const fbCfg =
-              regOffice?.firebaseConfig || buildAutoCloudFirebaseConfig(officeName, officeCode);
-
-            const entry: GlobalUserOfficeEntry = {
-              bdNo: cleanBd,
-              userName: foundUser.fullName || foundUser.name || 'Airman',
-              rank: foundUser.rank || 'LAC',
-              flightName: foundUser.flightName || '',
-              trade: foundUser.trade || 'General',
-              role: foundUser.role || 'USER',
-              pin: String(foundUser.pin || foundUser.password || cleanBd),
-              officeCode,
-              officeName,
-              officeLogo,
-              officeSlogan,
-              officeBase,
-              isDefault155: false,
-              isPostedOut: false,
-              active: true,
-              officeConfig: {
-                officeName,
-                officeLogo,
-                officeSlogan,
-                officeBase,
-                officeCode,
-                firebaseConfig: fbCfg,
-              },
-              updatedAt: new Date().toISOString(),
-            };
-            globalMap[cleanBd] = entry;
-            saveGlobalUserOfficeMap(globalMap, false);
-            return entry;
-          }
-        } catch {}
-      }
-    }
+  // 2. Scan any custom office localStorage keys (`baf_detailed_user_logins__office_*`, `baf_155_uasu_v2_db__office_*`, `baf_local_db_v3__office_*`)
+  const customMatchedEntry = scanCustomOfficeStoragesForActiveUser(cleanBd);
+  if (customMatchedEntry) {
+    globalMap[cleanBd] = customMatchedEntry;
+    saveGlobalUserOfficeMap(globalMap, false);
+    return customMatchedEntry;
   }
 
-  // 3. Check Default 155 UASU BAF (raw unscoped keys + fallbackAirmen) if NOT posted out in 155 UASU
+  // 3. Check Default 155 UASU BAF (raw unscoped keys + fallbackAirmen when 155-UASU is active) if NOT posted out in 155 UASU
   const isPostedOut155 = isUserPostedOutInOfficeStorage(cleanBd, '155-UASU', true, fallbackAirmen);
   if (!isPostedOut155) {
     const defProfile = getDefault155OfficeProfile();
@@ -3825,7 +4118,7 @@ export function findOfficeByUserId(
               .replace(/^BD\/?/i, '')
               .replace(/[^0-9]/g, '')
               .trim();
-            return uBd === cleanBd && !isAirmanPostedOut(u);
+            return uBd === cleanBd && !isAirmanPostedOut(u) && !isForeignOfficeLeakedInto155(u);
           });
           if (uMatch) {
             return {
@@ -3851,49 +4144,51 @@ export function findOfficeByUserId(
       }
     } catch {}
 
-    try {
-      const raw155Db = getRawLocalStorageItem('baf_local_db_v3');
-      if (raw155Db) {
-        const parsedDb = JSON.parse(raw155Db);
-        if (parsedDb && Array.isArray(parsedDb.airmen)) {
-          const aMatch = parsedDb.airmen.find((a: any) => {
-            const aBd = String(a.bdNo || '')
-              .replace(/^BD\/?/i, '')
-              .replace(/[^0-9]/g, '')
-              .trim();
-            return aBd === cleanBd && !isAirmanPostedOut(a);
-          });
-          if (aMatch) {
-            return {
-              bdNo: cleanBd,
-              userName: aMatch.fullName || aMatch.name || 'Airman',
-              rank: aMatch.rank || 'LAC',
-              flightName: aMatch.flightName || 'Admin',
-              trade: aMatch.trade || 'General',
-              role: aMatch.role || 'USER',
-              pin: cleanBd,
-              officeCode: '155-UASU',
-              officeName: defProfile.officeName,
-              officeLogo: defProfile.officeLogo,
-              officeSlogan: defProfile.officeSlogan,
-              officeBase: defProfile.officeBase,
-              isDefault155: true,
-              isPostedOut: false,
-              active: true,
-              updatedAt: new Date().toISOString(),
-            };
+    for (const db155Key of ['baf_155_uasu_v2_db', 'baf_local_db_v3']) {
+      try {
+        const raw155Db = getRawLocalStorageItem(db155Key);
+        if (raw155Db) {
+          const parsedDb = JSON.parse(raw155Db);
+          if (parsedDb && Array.isArray(parsedDb.airmen)) {
+            const aMatch = parsedDb.airmen.find((a: any) => {
+              const aBd = String(a.bdNo || '')
+                .replace(/^BD\/?/i, '')
+                .replace(/[^0-9]/g, '')
+                .trim();
+              return aBd === cleanBd && !isAirmanPostedOut(a) && !isForeignOfficeLeakedInto155(a);
+            });
+            if (aMatch) {
+              return {
+                bdNo: cleanBd,
+                userName: aMatch.fullName || aMatch.name || 'Airman',
+                rank: aMatch.rank || 'LAC',
+                flightName: aMatch.flightName || 'Admin',
+                trade: aMatch.trade || 'General',
+                role: aMatch.role || 'USER',
+                pin: cleanBd,
+                officeCode: '155-UASU',
+                officeName: defProfile.officeName,
+                officeLogo: defProfile.officeLogo,
+                officeSlogan: defProfile.officeSlogan,
+                officeBase: defProfile.officeBase,
+                isDefault155: true,
+                isPostedOut: false,
+                active: true,
+                updatedAt: new Date().toISOString(),
+              };
+            }
           }
         }
-      }
-    } catch {}
+      } catch {}
+    }
 
-    if (Array.isArray(fallbackAirmen) && fallbackAirmen.length > 0) {
+    if (isDefault155UasuOffice() && Array.isArray(fallbackAirmen) && fallbackAirmen.length > 0) {
       const fMatch = fallbackAirmen.find((a) => {
         const aBd = String(a.bdNo || '')
           .replace(/^BD\/?/i, '')
           .replace(/[^0-9]/g, '')
           .trim();
-        return aBd === cleanBd && !isAirmanPostedOut(a);
+        return aBd === cleanBd && !isAirmanPostedOut(a) && !isForeignOfficeLeakedInto155(a);
       });
       if (fMatch) {
         return {
@@ -4130,6 +4425,73 @@ export async function syncGlobalUserOfficeMapFromCloud(force: boolean = false): 
   });
 
   return inFlightGlobalUserMapPromise;
+}
+
+let lastSingleUserLookupFetchAt = 0;
+let inFlightSingleUserMapFetch: Promise<Record<string, GlobalUserOfficeEntry>> | null = null;
+
+export async function syncSingleUserOfficeLookupFromCloud(
+  bdInput: string
+): Promise<GlobalUserOfficeEntry | null> {
+  const cleanBd = String(bdInput || '')
+    .replace(/^BD\/?/i, '')
+    .replace(/[^0-9]/g, '')
+    .trim();
+  if (!cleanBd) return null;
+
+  const localFirst = findOfficeByUserId(cleanBd);
+  if (!masterDbInstance || isFirestoreQuotaExceeded()) {
+    return localFirst;
+  }
+
+  const now = Date.now();
+  if (now - lastSingleUserLookupFetchAt > 2500) {
+    if (!inFlightSingleUserMapFetch) {
+      lastSingleUserLookupFetchAt = now;
+      inFlightSingleUserMapFetch = (async () => {
+        const localMap = getGlobalUserOfficeMap();
+        try {
+          recordFirestoreQuotaUsage({
+            type: 'READ',
+            count: 1,
+            reason: 'Targeted Login Office Lookup',
+            collection: 'app_settings',
+          });
+          const snap = await getDoc(
+            doc(masterDbInstance!, 'app_settings', GLOBAL_USER_OFFICE_MAP_KEY)
+          );
+          if (snap.exists()) {
+            const data = snap.data();
+            if (data?.value) {
+              const cloudMap =
+                typeof data.value === 'string' ? JSON.parse(data.value) : data.value;
+              if (cloudMap && typeof cloudMap === 'object') {
+                Object.entries(cloudMap).forEach(([bdKey, entry]: [string, any]) => {
+                  if (entry && entry.bdNo) {
+                    const existing = localMap[bdKey];
+                    const existingMs = existing ? new Date(existing.updatedAt || 0).getTime() : 0;
+                    const cloudMs = new Date(entry.updatedAt || 0).getTime();
+                    if (!existing || cloudMs >= existingMs) {
+                      localMap[bdKey] = entry;
+                    }
+                  }
+                });
+                saveGlobalUserOfficeMap(localMap, false);
+              }
+            }
+          }
+        } catch (err) {
+          if (isQuotaExceededError(err)) setFirestoreQuotaExceeded(true, (err as any)?.message);
+        }
+        return localMap;
+      })().finally(() => {
+        inFlightSingleUserMapFetch = null;
+      });
+    }
+    await inFlightSingleUserMapFetch;
+  }
+
+  return findOfficeByUserId(cleanBd);
 }
 
 // ============================================================================

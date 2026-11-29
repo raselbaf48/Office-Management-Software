@@ -43,6 +43,8 @@ import {
   getGlobalUserOfficeMap,
   markUserPostedOutInGlobalDirectory,
   registerUsersInGlobalOfficeDirectory,
+  findActiveOtherOfficeConflict,
+  isForeignOfficeLeakedInto155,
 } from '../firebase';
 import {
   fetchAirmenFromFirebase,
@@ -998,8 +1000,10 @@ export class LocalDatabaseEngine {
         const mergedAirmen: any[] = [];
         const seenKeys = new Set<string>();
 
+        const isDef155 = isDefault155UasuOffice();
         // Priority 1: keep local airmen edits
         (this.db.airmen || []).forEach((a: any) => {
+          if (isDef155 && isForeignOfficeLeakedInto155(a)) return;
           const k = getAirmanKey(a);
           if (k && !seenKeys.has(k)) {
             seenKeys.add(k);
@@ -1009,6 +1013,7 @@ export class LocalDatabaseEngine {
 
         // Priority 2: add any missing server airmen
         srvDb.airmen.forEach((sa: any) => {
+          if (isDef155 && isForeignOfficeLeakedInto155(sa)) return;
           const k = getAirmanKey(sa);
           if (k && !seenKeys.has(k)) {
             seenKeys.add(k);
@@ -1018,7 +1023,7 @@ export class LocalDatabaseEngine {
         });
 
         if (this.db.airmen.length !== mergedAirmen.length) changed = true;
-        const enrichedMerged = mergedAirmen.map((a) => enrichAirmanWithInitialBaseline(a, true));
+        const enrichedMerged = mergedAirmen.map((a) => enrichAirmanWithInitialBaseline(a, isDef155));
         if (JSON.stringify(this.db.airmen) !== JSON.stringify(enrichedMerged)) changed = true;
         this.db.airmen = normalizeAirmenSeniority(enrichedMerged);
       }
@@ -1653,14 +1658,17 @@ export class LocalDatabaseEngine {
           return cleanBd || String(a?.id || '');
         };
 
+        const default155 = isDefault155UasuOffice();
         if (modeIncremental) {
           (this.db.airmen || []).forEach((a: any) => {
+            if (default155 && isForeignOfficeLeakedInto155(a)) return;
             const k = getCanonicalAirKey(a);
             if (k) airmenMap.set(k, a);
           });
         }
 
         cloudAirmen.forEach((a: any) => {
+          if (default155 && isForeignOfficeLeakedInto155(a)) return;
           const k = getCanonicalAirKey(a);
           if (!k) return;
           if (a?.remarks === '__DELETED__' || a?.isDeleted === true) {
@@ -1671,6 +1679,7 @@ export class LocalDatabaseEngine {
         });
 
         (this.db.airmen || []).forEach((localA: any) => {
+          if (default155 && isForeignOfficeLeakedInto155(localA)) return;
           const k = getCanonicalAirKey(localA);
           const docId = getAirmanDocId(localA);
           const pendingTime = pendingQueue.airmen[docId];
@@ -1690,7 +1699,6 @@ export class LocalDatabaseEngine {
         });
 
         if (airmenMap.size > 0) {
-          const default155 = isDefault155UasuOffice();
           candidateDb.airmen = normalizeAirmenSeniority(
             Array.from(airmenMap.values()).map((a) => enrichAirmanWithInitialBaseline(a, default155))
           );
@@ -3248,6 +3256,9 @@ export class LocalDatabaseEngine {
               if (digits === '48456' || a.role === 'master_owner' || a.isProtected === true) {
                 return;
               }
+              if (isDefault155 && isForeignOfficeLeakedInto155(a)) {
+                return;
+              }
               const k = digits || a.id || a.bdNo;
               if (k && !seenBd.has(k)) {
                 seenBd.add(k);
@@ -3826,7 +3837,15 @@ export class LocalDatabaseEngine {
 
   public addAirman(data: Partial<Airman>): Airman {
     const newSerNo = this.db.airmen.length > 0 ? Math.max(...this.db.airmen.map((a) => a.serNo)) + 1 : 1;
-    const cleanBd = String(data.bdNo || '').replace(/[^0-9]/g, '');
+    const cleanBd = String(data.bdNo || '').replace(/^BD\/?/i, '').replace(/[^0-9]/g, '');
+    if (cleanBd && data.active !== false && !data.dateLeft) {
+      const conflict = findActiveOtherOfficeConflict(cleanBd, getActiveOfficeCode());
+      if (conflict) {
+        throw new Error(
+          `BD/${cleanBd} is currently an Active member in "${conflict.officeName}". An active member cannot belong to two offices unless Posted Out.`
+        );
+      }
+    }
     const id = cleanBd ? `BD/${cleanBd}` : `airman-${Date.now()}`;
     const newAirman: Airman = {
       id,
@@ -3870,6 +3889,18 @@ export class LocalDatabaseEngine {
     airmenList: Partial<Airman>[],
     importMeta?: { fileName?: string; sourceType?: 'EXCEL' | 'CSV' | 'PASTE'; importedBy?: string }
   ): { count: number; airmen: Airman[]; batchId?: string } {
+    const currentOfficeCode = getActiveOfficeCode();
+    for (const item of airmenList) {
+      const bdDigits = String(item.bdNo || '').replace(/^BD\/?/i, '').replace(/[^0-9]/g, '').trim();
+      if (bdDigits && item.active !== false && !item.dateLeft) {
+        const conflict = findActiveOtherOfficeConflict(bdDigits, currentOfficeCode);
+        if (conflict) {
+          throw new Error(
+            `BD/${bdDigits} is currently an Active member in "${conflict.officeName}". An active member cannot belong to two offices unless Posted Out.`
+          );
+        }
+      }
+    }
     let currentSerNo = this.db.airmen.length > 0 ? Math.max(...this.db.airmen.map((a) => a.serNo)) : 0;
     const createdAirmen: Airman[] = [];
 
@@ -4371,6 +4402,16 @@ export class LocalDatabaseEngine {
     const previous = { ...this.db.airmen[idx] };
     const oldBd = String(previous.bdNo || previous.id || '').replace(/^BD\/?/i, '').replace(/\D/g, '').trim();
     const newBd = String(data.bdNo || previous.bdNo || '').replace(/^BD\/?/i, '').replace(/\D/g, '').trim() || oldBd;
+    const willBeActive = data.active !== undefined ? data.active !== false : previous.active !== false;
+    const willHaveDateLeft = data.dateLeft !== undefined ? Boolean(String(data.dateLeft || '').trim()) : Boolean(String(previous.dateLeft || '').trim());
+    if (newBd && willBeActive && !willHaveDateLeft && (newBd !== oldBd || previous.active === false)) {
+      const conflict = findActiveOtherOfficeConflict(newBd, getActiveOfficeCode());
+      if (conflict) {
+        throw new Error(
+          `BD/${newBd} is currently an Active member in "${conflict.officeName}". An active member cannot belong to two offices unless Posted Out.`
+        );
+      }
+    }
     const canonicalId = newBd ? `BD/${newBd}` : previous.id;
 
     // Check if seniority order needs shifting
@@ -4588,33 +4629,15 @@ export class LocalDatabaseEngine {
           if (rawMap) {
             const map = JSON.parse(rawMap);
             if (map && typeof map === 'object') {
-              const prevEntry = map[oldBd] || map[newBd];
-              if (oldBd !== newBd && map[oldBd]) {
+              const oldEntry = map[oldBd];
+              const oldEntryCode = oldEntry ? String(oldEntry.officeCode || '155-UASU').toUpperCase().trim() : '';
+              if (oldBd !== newBd && oldEntry && oldEntryCode === officeCode) {
                 delete map[oldBd];
-              }
-              if (prevEntry || !isDefault155UasuOffice()) {
-                const identity = getActiveOfficeIdentity();
-                map[newBd] = {
-                  ...(prevEntry || {}),
-                  bdNo: newBd,
-                  fullName: updatedRecord.fullName || updatedRecord.name,
-                  surname: updatedRecord.name,
-                  rank: updatedRecord.rank,
-                  trade: updatedRecord.trade,
-                  contactNo: updatedRecord.mobileNo || '',
-                  presentAddress: updatedRecord.addressBlock || '',
-                  officeCode: identity.officeCode,
-                  officeName: identity.officeName,
-                  officeBase: identity.officeBase,
-                  isDefault155: isDefault155UasuOffice(),
-                  active: updatedRecord.active !== false,
-                  isPostedOut: updatedRecord.active === false,
-                  updatedAt: new Date().toISOString(),
-                };
               }
               window.localStorage.setItem(globalMapKey, JSON.stringify(map));
             }
           }
+          registerUsersInGlobalOfficeDirectory([updatedRecord as any], undefined, true);
         } catch {}
       }
     }

@@ -289,8 +289,10 @@ body::-webkit-scrollbar-track,
 }
 
 @media print {
-  table {
+  table:not(.table-fixed):not([style*="table-layout: fixed"]) {
     table-layout: auto !important;
+  }
+  table {
     width: 100% !important;
     max-width: 100% !important;
   }

@@ -3,7 +3,7 @@ import { Airman, FlightName, Rank } from '../types';
 import { X, Check, Building2, Home, MapPin, User, Phone, Shield, AlertCircle, Mail, Trash2 } from 'lucide-react';
 import { getRankSeniorityRange, resolveTargetSeniority, isJcoRank } from '../utils/seniority';
 import { INITIAL_AIRMEN } from '../data/initialAirmen';
-import { getActiveOfficeIdentity, isDefault155UasuOffice, doesOfficeHaveFlights, findOfficeByUserId } from '../firebase';
+import { getActiveOfficeIdentity, isDefault155UasuOffice, doesOfficeHaveFlights, findActiveOtherOfficeConflict, getMasterUserId } from '../firebase';
 import { getAvailableTrades, addCustomTradeToList } from '../utils/tradeList';
 
 interface AddEditAirmanModalProps {
@@ -267,16 +267,17 @@ export const AddEditAirmanModal: React.FC<AddEditAirmanModalProps> = ({
     }
 
     // 1. Cross-Office Active Member BD Number Uniqueness Check:
-    // A person cannot be an Active member in 2 offices at the same time. If Posted Out in the other office, findOfficeByUserId returns null and allows adding here.
-    if (!airmanToEdit) {
+    // Except Master Admin, an active member can NEVER belong to 2 offices simultaneously (allowed only if Posted Out in previous office).
+    const oldCleanBd = (airmanToEdit?.bdNo || '').trim().replace(/^BD\/?/i, '').replace(/\s+/g, '');
+    const wasAlreadyInactive = airmanToEdit?.active === false && !airmanToEdit?.dateLeft;
+    const isBecomingActive = !dateLeft && (!airmanToEdit || wasAlreadyInactive || rawBd !== oldCleanBd);
+    const activeMasterId = getMasterUserId();
+    if (isBecomingActive && rawBd !== activeMasterId && rawBd !== '48456') {
       const currentOfficeCode = String(getActiveOfficeIdentity().officeCode || '155-UASU').toUpperCase().trim();
-      const crossOfficeActiveMatch = findOfficeByUserId(rawBd, existingAirmen);
-      if (
-        crossOfficeActiveMatch &&
-        String(crossOfficeActiveMatch.officeCode || '').toUpperCase().trim() !== currentOfficeCode
-      ) {
+      const crossOfficeConflict = findActiveOtherOfficeConflict(rawBd, currentOfficeCode);
+      if (crossOfficeConflict) {
         setValidationError(
-          `BD/${rawBd} is currently an Active member in "${crossOfficeActiveMatch.officeName}". An active member cannot belong to two offices unless Posted Out.`
+          `BD/${rawBd} is currently an Active member in "${crossOfficeConflict.officeName}". An active member cannot belong to two offices unless Posted Out.`
         );
         return;
       }
@@ -303,7 +304,6 @@ export const AddEditAirmanModal: React.FC<AddEditAirmanModalProps> = ({
     }
 
     const finalAddress = computeFinalAddress();
-    const wasAlreadyInactive = airmanToEdit?.active === false && !airmanToEdit?.dateLeft;
     const finalLeaveReason = dateLeft
       ? (leaveReason === 'Custom' ? customLeaveReason.trim() : leaveReason)
       : (wasAlreadyInactive ? (airmanToEdit?.leaveReason || 'Posted Out') : undefined);

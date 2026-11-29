@@ -829,6 +829,9 @@ export default function App() {
         });
         if (res.ok) {
           await fetchAirmen();
+        } else {
+          const errJson = await res.json().catch(() => null);
+          throw new Error(errJson?.error || 'Failed to update airman');
         }
       } else {
         const res = await fetch('/api/airmen', {
@@ -840,9 +843,12 @@ export default function App() {
           await res.json().catch(() => null);
           await fetchAirmen();
           updateOfficeTelemetryUserCount(localDb.getAirmen().length).catch(() => {});
+        } else {
+          const errJson = await res.json().catch(() => null);
+          throw new Error(errJson?.error || 'Failed to add airman');
         }
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Error saving airman:', err);
     } finally {
       setAirmanToEdit(null);

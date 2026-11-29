@@ -58,6 +58,9 @@ import {
   syncMasterCredentialsFromCloud,
   syncBrowserTabIdentity,
   isOfficeDisabled,
+  findActiveOtherOfficeConflict,
+  isDefault155UasuOffice,
+  syncSingleUserOfficeLookupFromCloud,
 } from '../firebase';
 import { localDb } from '../services/localDatabase';
 import {
@@ -310,6 +313,26 @@ export const UserLoginGate: React.FC<UserLoginGateProps> = ({
     if (!cleanTypedBd || isMasterUserTyped) return null;
     return findOfficeByUserId(cleanTypedBd, airmen);
   }, [cleanTypedBd, isMasterUserTyped, airmen, directoryTick]);
+
+  // If typed BD No is not matched locally (e.g. brand-new member added in another office/device),
+  // perform a lightweight targeted cloud directory lookup (bypasses 30-min cache cooldown).
+  useEffect(() => {
+    if (!cleanTypedBd || cleanTypedBd.length < 5 || isMasterUserTyped || matchedUserOffice) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      syncSingleUserOfficeLookupFromCloud(cleanTypedBd)
+        .then((hit) => {
+          if (!cancelled && hit) {
+            setDirectoryTick((t) => t + 1);
+          }
+        })
+        .catch(() => {});
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [cleanTypedBd, isMasterUserTyped, matchedUserOffice]);
 
   // Check if typed BD No has a Pending Office Registration Request
   const matchedPendingRequest = useMemo(() => {
@@ -576,11 +599,14 @@ export const UserLoginGate: React.FC<UserLoginGateProps> = ({
         return;
       }
 
-      // Do not auto-login if user's office is still pending approval or disabled
+      // Do not auto-login if user's office is still pending approval, disabled, or active in a different office
       if (matchedPendingRequest && !matchedUserOffice) {
         return;
       }
       if (matchedUserOffice && isOfficeDisabled(matchedUserOffice.officeCode)) {
+        return;
+      }
+      if (!matchedUserOffice && isDefault155UasuOffice() && findActiveOtherOfficeConflict(cleanDigits || cleanInput, '155-UASU')) {
         return;
       }
 
@@ -723,7 +749,10 @@ export const UserLoginGate: React.FC<UserLoginGateProps> = ({
     }
 
     // Regular User: If BD No matches an office in the Global Multi-Office Directory, activate that office workspace before validating login
-    const targetOfficeMatch = findOfficeByUserId(cleanInput, airmen);
+    let targetOfficeMatch = findOfficeByUserId(cleanInput, airmen);
+    if (!targetOfficeMatch && !isMasterLoginAttempt) {
+      targetOfficeMatch = await syncSingleUserOfficeLookupFromCloud(cleanInput);
+    }
     if (targetOfficeMatch && !isMasterLoginAttempt) {
       if (isOfficeDisabled(targetOfficeMatch.officeCode)) {
         setErrorMsg(
@@ -935,14 +964,34 @@ export const UserLoginGate: React.FC<UserLoginGateProps> = ({
   );
 
   // Check if the BD No in Step 2 matches an ACTIVE member in any existing office
-  // (If Posted Out in their previous office, findOfficeByUserId returns null so they CAN be added)
+  // (If Posted Out in their previous office, they CAN be added)
   const existingActiveMemberOffice = useMemo(() => {
     if (!cleanRegBdDigits) return null;
-    if (cleanRegBdDigits === MASTER_OWNER_USER_ID) {
+    if (cleanRegBdDigits === MASTER_OWNER_USER_ID || cleanRegBdDigits === activeMasterUserId) {
       return { officeName: 'System Master Portal' };
     }
-    return findOfficeByUserId(cleanRegBdDigits, airmen);
-  }, [cleanRegBdDigits, airmen, directoryTick]);
+    return (
+      findActiveOtherOfficeConflict(cleanRegBdDigits, '__NEW_OFFICE__') ||
+      findOfficeByUserId(cleanRegBdDigits, airmen)
+    );
+  }, [cleanRegBdDigits, activeMasterUserId, airmen, directoryTick]);
+
+  useEffect(() => {
+    if (!isRegisterMode || registerStep !== 2 || cleanRegBdDigits.length < 5) return;
+    if (cleanRegBdDigits === MASTER_OWNER_USER_ID || cleanRegBdDigits === activeMasterUserId) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      syncSingleUserOfficeLookupFromCloud(cleanRegBdDigits)
+        .then(() => {
+          if (!cancelled) setDirectoryTick((t) => t + 1);
+        })
+        .catch(() => {});
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isRegisterMode, registerStep, cleanRegBdDigits, activeMasterUserId]);
 
   const resolvedRegTrade = (regTrade === '__CUSTOM__' ? regCustomTrade : regTrade).trim();
   const resolvedRegPin = (isRegPinCustom ? regPin : regPin || cleanRegBdDigits).trim();

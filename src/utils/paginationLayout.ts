@@ -243,7 +243,7 @@ export function computePageSlices(
     return lowestTop !== null ? Math.max(minY, lowestTop - Math.round(1 * scaleY)) : null;
   };
 
-  if (totalHeightPx <= maxPageContentPx + Math.round(4 * scaleY)) {
+  if (totalHeightPx <= maxPageContentPx) {
     return [
       {
         pageIndex: 0,
@@ -300,7 +300,7 @@ export function computePageSlices(
     let sliceEndPx = targetEndPx;
     let nextSliceStartPx: number | null = null;
 
-    if (targetEndPx >= totalHeightPx - Math.round(2 * scaleY)) {
+    if (targetEndPx >= totalHeightPx) {
       sliceEndPx = totalHeightPx;
     } else {
       const safeTargetEndPx = Math.max(
@@ -319,7 +319,7 @@ export function computePageSlices(
           blockHeight <= maxPageContentPx - Math.round(4 * scaleY)
         ) {
           sliceEndPx = Math.max(sliceStartPx + Math.round(4 * scaleY), block.topPx - Math.round(4 * scaleY));
-          nextSliceStartPx = Math.max(sliceEndPx, block.topPx - Math.round(2 * scaleY));
+          nextSliceStartPx = Math.max(sliceEndPx, block.topPx - Math.round(1 * scaleY));
           blockBoundaryApplied = true;
           break;
         }
@@ -381,7 +381,7 @@ export function computePageSlices(
             blockHeight <= maxPageContentPx - Math.round(4 * scaleY)
           ) {
             sliceEndPx = Math.max(sliceStartPx + Math.round(4 * scaleY), block.topPx - Math.round(4 * scaleY));
-            nextSliceStartPx = Math.max(sliceEndPx, block.topPx - Math.round(2 * scaleY));
+            nextSliceStartPx = Math.max(sliceEndPx, block.topPx - Math.round(1 * scaleY));
             break;
           }
         }
@@ -405,7 +405,7 @@ export function computePageSlices(
             heading.topPx > sliceStartPx + minBlockLeadPx
           ) {
             sliceEndPx = Math.max(sliceStartPx + Math.round(4 * scaleY), heading.topPx - Math.round(4 * scaleY));
-            nextSliceStartPx = Math.max(sliceEndPx, heading.topPx - Math.round(2 * scaleY));
+            nextSliceStartPx = Math.max(sliceEndPx, heading.topPx - Math.round(1 * scaleY));
             break;
           }
         }
@@ -424,7 +424,7 @@ export function computePageSlices(
               tbl.topPx > sliceStartPx + minBlockLeadPx
             ) {
               sliceEndPx = Math.max(sliceStartPx + Math.round(4 * scaleY), tbl.topPx - Math.round(4 * scaleY));
-              nextSliceStartPx = Math.max(sliceEndPx, tbl.topPx - Math.round(2 * scaleY));
+              nextSliceStartPx = Math.max(sliceEndPx, tbl.topPx - Math.round(1 * scaleY));
               break;
             }
           }

@@ -197,11 +197,28 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
   }, [showExportMenu]);
 
   useEffect(() => {
+    const handleBeforePrint = () => {
+      try {
+        (window as any).__prevDutyRatioPrintTitle = document.title;
+        document.title = getPdfTitle();
+      } catch {}
+    };
+    const handleAfterPrint = () => {
+      try {
+        if ((window as any).__prevDutyRatioPrintTitle) {
+          document.title = (window as any).__prevDutyRatioPrintTitle;
+        }
+      } catch {}
+    };
+    window.addEventListener('beforeprint', handleBeforePrint);
+    window.addEventListener('afterprint', handleAfterPrint);
     return () => {
+      window.removeEventListener('beforeprint', handleBeforePrint);
+      window.removeEventListener('afterprint', handleAfterPrint);
       const el = document.getElementById('baf-duty-ratio-print-page-style');
       if (el) el.remove();
     };
-  }, []);
+  }, [targetDate]);
 
   useEffect(() => {
     setCurrentFlightFilter(selectedFlightFilter || 'Overall');
@@ -437,10 +454,10 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
   };
 
   return createPortal(
-    <div className={`fixed inset-0 z-[100] flex flex-col bg-slate-100 print:bg-white animate-fadeIn overflow-hidden print:static print:h-auto print:w-full print:overflow-visible print:block text-black ${pageOrientation === 'landscape' ? 'duty-ratio-print-landscape' : 'duty-ratio-print-portrait'}`} style={{ printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }}>
+    <div className={`fixed inset-0 z-[100] flex flex-col bg-slate-100 print:bg-white overflow-hidden print:static print:h-auto print:w-full print:overflow-visible print:block text-black ${pageOrientation === 'landscape' ? 'duty-ratio-print-landscape' : 'duty-ratio-print-portrait'}`} style={{ printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }}>
       
       {/* Top Header Controls (Hidden on Print) */}
-      <div className="flex-none bg-slate-900 border-b border-slate-700 px-4 py-3 shadow-2xl print:hidden z-10 sticky top-0 space-y-2.5">
+      <div className="flex-none bg-slate-900 border-b border-slate-700 px-4 py-3 shadow-2xl print:hidden z-10 sticky top-0 space-y-2.5 animate-fadeIn">
         
         {/* Row 1: Left Title, Presets, Flight Filter, Right Action Buttons */}
         <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3">
@@ -676,9 +693,9 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
         >
           <style>{`
             @media print {
-              @page { 
-                size: A4 ${pageOrientation} !important; 
-                margin: 5mm 10mm !important; 
+              @page {
+                size: A4 ${pageOrientation};
+                margin: 5mm 10mm;
               }
               html, body { 
                  background: white !important; 
@@ -704,12 +721,27 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                 display: block !important;
               }
 
-              /* Ensure every table fits 100% width of the page */
-              #print-duty-ratio-content table {
+              .duty-ratio-print-landscape,
+              .duty-ratio-print-portrait {
+                animation: none !important;
+                transform: none !important;
+              }
+
+              /* Ensure every table fits 100% width of the page without breaking fixed-column matrices */
+              #print-duty-ratio-content table,
+              .duty-ratio-print-container table {
                 width: 100% !important;
                 max-width: 100% !important;
-                min-width: 100% !important;
+              }
+              #print-duty-ratio-content table:not(.table-fixed):not([style*="table-layout: fixed"]),
+              .duty-ratio-print-container table:not(.table-fixed):not([style*="table-layout: fixed"]) {
                 table-layout: auto !important;
+              }
+              #print-duty-ratio-content table.table-fixed,
+              #print-duty-ratio-content table[style*="table-layout: fixed"],
+              .duty-ratio-print-container table.table-fixed,
+              .duty-ratio-print-container table[style*="table-layout: fixed"] {
+                table-layout: fixed !important;
               }
 
               /* Allow multi-page tables like nominal roll to flow naturally while keeping rows intact */
@@ -753,7 +785,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
           `}</style>
 
           {/* MAIN DOCUMENT HEADER */}
-          <div data-pdf-repeat-header="true" className="text-center mb-2" style={{ fontFamily: 'Arial, sans-serif' }}>
+          <div data-pdf-repeat-header="true" className="text-center mb-2" style={{ fontFamily: 'Arial, sans-serif', lineHeight: 1.3 }}>
             <h2 className="font-bold underline uppercase" style={{ fontSize: '12pt' }}>{getPageMainTitle()}</h2>
             <h3 className="font-bold uppercase mt-0.5" style={{ fontSize: '12pt' }}>{getActiveOfficeIdentity().officeName}</h3>
             {targetDate && <p className="font-bold text-black mt-0.5" style={{ fontSize: '12pt' }}>Date: {formatDisplayDate(targetDate)}</p>}
@@ -761,12 +793,12 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
 
           {/* FLIGHT WISE VIEW (When a flight is filtered: Mechanics, Avionics, GCS, Admin) */}
           {isFlightFiltered && (
-            <div className="flex flex-col gap-6">
+            <div className="flex flex-col gap-6 print:block print:space-y-6">
               
               {/* Consolidated Flight Duty Schedule Table */}
               {showDutyRatio && (
                 <div data-pdf-keep-together="true" className="w-full mb-4 print:w-full" style={{ pageBreakInside: "avoid", breakInside: "avoid", fontFamily: 'Arial, sans-serif' }}>
-                  <div className="flex justify-between items-center mb-1.5 w-full">
+                  <div data-pdf-section-heading="true" className="flex justify-between items-center mb-1.5 w-full" style={{ lineHeight: 1.3 }}>
                     <div className="font-bold underline uppercase" style={{ fontSize: '12pt' }}>{currentFlightFilter} Duty Schedule</div>
                     <div className="flex items-stretch border border-black" style={{ fontSize: '12pt' }}>
                       <div className="px-2.5 py-0.5 border-r border-black flex items-center justify-center text-center" style={{ backgroundColor: '#ffffff' }}>Month Total</div>
@@ -774,7 +806,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                     </div>
                   </div>
 
-                  <table className={`no-zebra w-full table-fixed border-collapse border border-black text-center ${pageOrientation === 'portrait' ? 'text-[9pt]' : 'text-[11pt]'} print:w-full print:min-w-0`}>
+                  <table className={`no-zebra w-full table-fixed border-collapse border border-black text-center ${pageOrientation === 'portrait' ? 'text-[9pt]' : 'text-[11pt]'} print:w-full print:min-w-0`} style={{ lineHeight: 1.35 }}>
                     <colgroup>
                       <col style={{ width: pageOrientation === 'portrait' ? '92px' : '148px' }} />
                       {daysArray.map(d => (
@@ -920,7 +952,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
 
           {/* OVERALL VIEW (When NOT flight filtered) */}
           {!isFlightFiltered && (
-            <div className="flex flex-col gap-8 print:gap-4">
+            <div className="flex flex-col gap-8 print:block print:space-y-4">
               
               {/* TOP SECTION: Total Duty Table & Effective Manpower Table */}
               {(showTotalDuty || showManpower) && (
@@ -995,7 +1027,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
 
               {/* DISTRIBUTION SECTION (Manpower formula & Flight formula) */}
               {showDistribution && (
-                <div className="flex flex-col gap-8 print:gap-4 w-full print:w-full" style={{ fontFamily: 'Arial, sans-serif', fontSize: '12pt' }}>
+                <div className="flex flex-col gap-8 print:block print:space-y-4 w-full print:w-full" style={{ fontFamily: 'Arial, sans-serif', fontSize: '12pt' }}>
                   {/* DISTRIBUTION AS PER MANPOWER Table */}
                   <div data-pdf-keep-together="true" className="w-full print:w-full print:mt-2 print:block print:overflow-visible" style={{ pageBreakInside: "avoid", breakInside: "avoid" }}>
                     <h4 className="font-bold underline text-center mb-2" style={{ fontSize: '12pt' }}>DISTRIBUTION AS PER MANPOWER</h4>
@@ -1140,9 +1172,10 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                     }
 
                     return daysChunks.map((chunk, chunkIdx) => {
+                      const cellPy = pageOrientation === 'portrait' ? 'py-[3px]' : 'py-1';
                       return (
-                        <div key={`${table.id}-${chunkIdx}`} data-pdf-keep-together="true" className="w-full mb-5 print:mb-4 print:w-full" style={{ pageBreakInside: "avoid", breakInside: "avoid", fontFamily: 'Arial, sans-serif' }}>
-                          <div className="flex justify-between items-center mb-1.5 w-full">
+                        <div key={`${table.id}-${chunkIdx}`} data-pdf-keep-together="true" className={`w-full ${pageOrientation === 'portrait' ? 'mb-3.5 print:mb-3.5' : 'mb-4 print:mb-4'} print:w-full`} style={{ pageBreakInside: "avoid", breakInside: "avoid", fontFamily: 'Arial, sans-serif' }}>
+                          <div data-pdf-section-heading="true" className="flex justify-between items-center mb-1 w-full" style={{ lineHeight: 1.25 }}>
                             <div className="font-bold underline uppercase" style={{ fontSize: '12pt' }}>{cleanTitle} {daysChunks.length > 1 ? ` (Part ${chunkIdx + 1})` : ''}</div>
                             <div className="flex items-stretch border border-black" style={{ fontSize: '12pt' }}>
                               <div className="px-2.5 py-0.5 border-r border-black flex items-center justify-center text-center" style={{ backgroundColor: '#ffffff' }}>Total Duty</div>
@@ -1150,7 +1183,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                             </div>
                           </div>
                           
-                          <table className="no-zebra w-full table-fixed border-collapse border border-black text-center print:w-full print:min-w-0" style={{ fontSize: pageOrientation === 'portrait' ? '9.5pt' : '11pt' }}>
+                          <table className="no-zebra w-full table-fixed border-collapse border border-black text-center print:w-full print:min-w-0" style={{ fontSize: pageOrientation === 'portrait' ? '9.5pt' : '11pt', lineHeight: 1.35 }}>
                             <colgroup>
                               <col style={{ width: pageOrientation === 'portrait' ? '34px' : '44px' }} />
                               <col style={{ width: pageOrientation === 'portrait' ? '34px' : '44px' }} />
@@ -1161,11 +1194,11 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                             </colgroup>
                             <thead>
                               <tr style={{ backgroundColor: '#ffffff' }}>
-                                <th colSpan={2} className="border border-black font-bold py-1 px-0.5 text-center align-middle" style={{ backgroundColor: '#f1f5f9' }}>Date</th>
+                                <th colSpan={2} className={`border border-black font-bold ${cellPy} px-0.5 text-center align-middle`} style={{ backgroundColor: '#f1f5f9' }}>Date</th>
                                 {chunk.map(d => (
-                                  <th key={d} className="border border-black font-bold py-1 px-0 text-center align-middle" style={{ backgroundColor: d % 2 === 0 ? '#e2e8f0' : '#f1f5f9' }}>{d}</th>
+                                  <th key={d} className={`border border-black font-bold ${cellPy} px-0 text-center align-middle`} style={{ backgroundColor: d % 2 === 0 ? '#e2e8f0' : '#f1f5f9' }}>{d}</th>
                                 ))}
-                                <th className="border border-black font-bold py-1 px-0.5 text-center align-middle" style={{ backgroundColor: '#e2e8f0' }}>Total</th>
+                                <th className={`border border-black font-bold ${cellPy} px-0.5 text-center align-middle`} style={{ backgroundColor: '#e2e8f0' }}>Total</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -1177,24 +1210,24 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                                 
                                 return (
                                   <tr key={fl}>
-                                    <td colSpan={2} className="border border-black font-bold py-1 px-0.5 text-center align-middle" style={{ backgroundColor: i % 2 === 1 ? '#f1f5f9' : '#ffffff' }}>{displayFl}</td>
+                                    <td colSpan={2} className={`border border-black font-bold ${cellPy} px-0.5 text-center align-middle`} style={{ backgroundColor: i % 2 === 1 ? '#f1f5f9' : '#ffffff' }}>{displayFl}</td>
                                     {chunk.map(d => {
                                       const dayIdx = d - 1;
                                       const val = rowData[dayIdx];
                                       return (
-                                        <td key={dayIdx} className="border border-black py-1 px-0 text-center align-middle font-semibold" style={{ backgroundColor: getMatrixCellBg(i, d, val) }}>
+                                        <td key={dayIdx} className={`border border-black ${cellPy} px-0 text-center align-middle font-semibold`} style={{ backgroundColor: getMatrixCellBg(i, d, val) }}>
                                           {val > 0 ? val : ''}
                                         </td>
                                       );
                                     })}
-                                    <td className="border border-black py-1 px-0.5 text-center align-middle font-bold" style={{ backgroundColor: i % 2 === 1 ? '#e2e8f0' : '#f1f5f9' }}>{rowSum > 0 ? rowSum : ''}</td>
+                                    <td className={`border border-black ${cellPy} px-0.5 text-center align-middle font-bold`} style={{ backgroundColor: i % 2 === 1 ? '#e2e8f0' : '#f1f5f9' }}>{rowSum > 0 ? rowSum : ''}</td>
                                   </tr>
                                 );
                               })}
                               
                               <tr style={{ backgroundColor: '#e2e8f0' }}>
-                                <td rowSpan={2} className="border border-black font-bold py-1 px-0.5 text-center align-middle" style={{ backgroundColor: '#cbd5e1' }}>Daily</td>
-                                <td className="border border-black font-bold py-1 px-0.5 text-center align-middle" style={{ backgroundColor: '#cbd5e1' }}>Total</td>
+                                <td rowSpan={2} className={`border border-black font-bold ${cellPy} px-0.5 text-center align-middle`} style={{ backgroundColor: '#cbd5e1' }}>Daily</td>
+                                <td className={`border border-black font-bold ${cellPy} px-0.5 text-center align-middle`} style={{ backgroundColor: '#cbd5e1' }}>Total</td>
                                 {chunk.map((d) => {
                                   const i = d - 1;
                                   const sum = ['Mechanics', 'Avionics', 'GCS', 'Admin'].reduce((acc, fl) => {
@@ -1202,12 +1235,12 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                                     return acc + val;
                                   }, 0);
                                   return (
-                                    <td key={i} className="border border-black py-1 px-0 text-center align-middle font-bold" style={{ backgroundColor: d % 2 === 0 ? '#cbd5e1' : '#e2e8f0' }}>
+                                    <td key={i} className={`border border-black ${cellPy} px-0 text-center align-middle font-bold`} style={{ backgroundColor: d % 2 === 0 ? '#cbd5e1' : '#e2e8f0' }}>
                                       {sum > 0 ? sum : ''}
                                     </td>
                                   );
                                 })}
-                                <td className="border border-black py-1 px-0.5 text-center align-middle font-bold" style={{ backgroundColor: '#cbd5e1' }}>
+                                <td className={`border border-black ${cellPy} px-0.5 text-center align-middle font-bold`} style={{ backgroundColor: '#cbd5e1' }}>
                                   {chunk.reduce((monthAcc, d) => {
                                     const i = d - 1;
                                     const dailySum = ['Mechanics', 'Avionics', 'GCS', 'Admin'].reduce((acc, fl) => {
@@ -1218,7 +1251,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                                 </td>
                               </tr>
                               <tr style={{ backgroundColor: '#f8fafc' }}>
-                                <td className="border border-black font-bold py-1 px-0.5 text-center align-middle" style={{ backgroundColor: '#f1f5f9' }}>Req.</td>
+                                <td className={`border border-black font-bold ${cellPy} px-0.5 text-center align-middle`} style={{ backgroundColor: '#f1f5f9' }}>Req.</td>
                                 {chunk.map((d) => {
                                   const i = d - 1;
                                   let req = table.dailyRequirements?.[i];
@@ -1230,12 +1263,12 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                                       }
                                   }
                                   return (
-                                    <td key={i} className="border border-black py-1 px-0 text-center align-middle" style={{ backgroundColor: d % 2 === 0 ? '#e2e8f0' : '#f1f5f9' }}>
+                                    <td key={i} className={`border border-black ${cellPy} px-0 text-center align-middle`} style={{ backgroundColor: d % 2 === 0 ? '#e2e8f0' : '#f1f5f9' }}>
                                       {req > 0 ? req : ''}
                                     </td>
                                   );
                                 })}
-                                <td className="border border-black py-1 px-0.5 text-center align-middle font-bold" style={{ backgroundColor: '#e2e8f0' }}>{table.totalRequiredMonth}</td>
+                                <td className={`border border-black ${cellPy} px-0.5 text-center align-middle font-bold`} style={{ backgroundColor: '#e2e8f0' }}>{table.totalRequiredMonth}</td>
                               </tr>
                             </tbody>
                           </table>

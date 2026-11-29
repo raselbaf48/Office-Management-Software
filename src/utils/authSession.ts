@@ -20,6 +20,9 @@ import {
   registerUsersInGlobalOfficeDirectory,
   findOfficeByUserId,
   activateMatchedOfficeForUser,
+  findActiveOtherOfficeConflict,
+  isForeignOfficeLeakedInto155,
+  syncSingleUserOfficeLookupFromCloud,
 } from '../firebase';
 import { fetchUserProfilesFromFirebase, pushUserProfilesToFirebase } from '../services/firebaseFirestoreService';
 import { localDb } from '../services/localDatabase';
@@ -251,9 +254,12 @@ export const getDetailedUsers = (nominalAirmen: Airman[] = []): DetailedUserLogi
   const beforeCount = parsed.length;
   parsed = parsed.filter((u) => {
     if (u.bdNo === '53539919' || u.bdNo === 'deleted_admin') return false;
+    const cleanBd = String(u.bdNo || u.userId || '').replace(/^BD\/?/i, '').trim().toLowerCase();
+    if (isMasterProtectedUser(cleanBd, u.role, u.isProtected)) return true;
+    if (isDefault155 && isForeignOfficeLeakedInto155(u)) {
+      return false;
+    }
     if (!isDefault155) {
-      const cleanBd = String(u.bdNo || u.userId || '').replace(/^BD\/?/i, '').trim().toLowerCase();
-      if (isMasterProtectedUser(cleanBd, u.role, u.isProtected)) return true;
       if (String(u.id || '').startsWith('office-admin-')) return true;
       const isAutoSynced =
         u.remarks === 'Auto-synced from Nominal Roll' ||
@@ -300,6 +306,7 @@ export const getDetailedUsers = (nominalAirmen: Airman[] = []): DetailedUserLogi
     effectiveAirmen.forEach((a) => {
       const cleanBd = (a.bdNo || '').replace(/^BD\/?/i, '').trim();
       if (!cleanBd || isMasterProtectedUser(cleanBd, a.role, a.isProtected)) return;
+      if (isDefault155 && isForeignOfficeLeakedInto155(a)) return;
 
       const idx = parsed.findIndex((u) => (u.bdNo || '').toLowerCase() === cleanBd.toLowerCase());
       if (idx === -1) {
@@ -593,7 +600,10 @@ export const validateUserLogin = async (
   }
 
   // 0. Multi-Office Directory Lookup: Match BD No to its Office and switch active workspace automatically
-  const globalMatch = findOfficeByUserId(cleanInput, nominalAirmen);
+  let globalMatch = findOfficeByUserId(cleanInput, nominalAirmen);
+  if (!globalMatch && cleanInput !== activeMasterId && cleanDigits !== activeMasterId) {
+    globalMatch = await syncSingleUserOfficeLookupFromCloud(cleanInput);
+  }
   if (globalMatch && cleanInput !== activeMasterId && cleanDigits !== activeMasterId) {
     if (isOfficeDisabled(globalMatch.officeCode)) {
       return {
@@ -614,6 +624,18 @@ export const validateUserLogin = async (
     };
   }
 
+  // Strictly block any active member of another office from authenticating into the wrong office (especially 155 UASU BAF)
+  const activeOfficeCodeNow = String(getActiveOfficeCode() || '155-UASU').toUpperCase().trim();
+  const activeConflict = findActiveOtherOfficeConflict(cleanInput, activeOfficeCodeNow);
+  if (activeConflict) {
+    return {
+      success: false,
+      message: `Access Denied: BD/${cleanDigits || cleanInput} belongs to "${activeConflict.officeName}" and cannot log into "${activeOfficeCodeNow === '155-UASU' ? '155 UASU BAF' : activeOfficeCodeNow}".`,
+    };
+  }
+
+  const activeIs155 = isDefault155UasuOffice();
+
   // 1. Instant Local Verification (Zero latency check)
   const detailedList = getDetailedUsers(nominalAirmen);
   let matchedDetail = detailedList.find((u) => {
@@ -628,6 +650,7 @@ export const validateUserLogin = async (
     try {
       const allAirmen = (localDb as any)?.getAirmen ? (localDb as any).getAirmen() : [];
       const aMatch = allAirmen.find((a: any) => {
+        if (activeIs155 && isForeignOfficeLeakedInto155(a)) return false;
         const aBd = (a.bdNo || '').trim().toLowerCase();
         const aDigits = aBd.replace(/\D/g, '');
         return aBd === cleanInput || (cleanDigits && aDigits === cleanDigits);
@@ -848,6 +871,7 @@ export const validateUserLogin = async (
 
   // 4. If not explicitly in detailed list, check nominal roll
   const matchedAirman = nominalAirmen.find((a) => {
+    if (activeIs155 && isForeignOfficeLeakedInto155(a)) return false;
     const airmanBd = (a.bdNo || "").trim().replace(/^BD\/?/i, '').replace(/\s+/g, '').toLowerCase();
     const airmanDigits = (a.bdNo || "").replace(/\D/g, '');
     return airmanBd === cleanInput || (cleanDigits && airmanDigits === cleanDigits);
