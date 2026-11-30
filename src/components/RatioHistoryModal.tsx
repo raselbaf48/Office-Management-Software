@@ -212,7 +212,7 @@ export const RatioHistoryModal: React.FC<RatioHistoryModalProps> = ({
         {/* Modal Footer */}
         <div className="flex items-center justify-between px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-            BAF 155 UASU • Official Unit Duty Ratio System
+            Official Unit Duty Ratio System
           </div>
           <button
             type="button"

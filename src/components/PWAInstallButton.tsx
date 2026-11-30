@@ -10,7 +10,7 @@ interface PWAInstallButtonProps {
 }
 
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
-  officeName = '155 UASU BAF',
+  officeName = 'Office Management',
   officeLogo,
   variant = 'header',
   collapsed = false,

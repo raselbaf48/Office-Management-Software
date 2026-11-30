@@ -105,7 +105,7 @@ let cleanupTimer: any = null;
 const PRESENCE_HEARTBEAT_INTERVAL_MS = 15 * 60 * 1000; // 15 minutes
 const PRESENCE_WRITE_THROTTLE_MS = 12 * 60 * 1000; // 12 minutes min between passive heartbeat writes
 const PRESENCE_POLL_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes between background polls
-const REALTIME_HISTORY_POLL_MS = 30000; // 30 seconds refresh while Login History view is open to conserve Firestore reads
+const REALTIME_HISTORY_POLL_MS = 180000; // 3 minutes refresh while Login History view is open (was 30s — 2 Firestore reads every 30s per viewer burned the daily free quota fast)
 let lastPresencePollAt = 0;
 let lastLoginHistoryPollAt = 0;
 
@@ -555,7 +555,7 @@ function ensureLoginHistoryRealtimeSubscription() {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     void refreshLoginHistoryFromCloud(true);
-    void pollPresenceFromCloudOnce(true);
+    void pollPresenceFromCloudOnce(false);
   }, REALTIME_HISTORY_POLL_MS);
 
   firestoreLoginHistoryUnsub = () => {

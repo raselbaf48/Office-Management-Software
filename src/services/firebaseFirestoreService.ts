@@ -1158,7 +1158,7 @@ function ensureSharedManifestListener() {
       return;
     }
     void pollSharedManifestOnce(true);
-  }, 120 * 1000); // 2 minutes background manifest poll to conserve Firestore free-tier read quota
+  }, 300 * 1000); // 5 minutes background manifest poll to conserve Firestore free-tier read quota (was 2 min — a major drain: 1 read every 2 min per open device, all day)
 }
 
 export function subscribeToSyncManifest(

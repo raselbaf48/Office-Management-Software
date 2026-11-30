@@ -225,6 +225,18 @@ export const DEFAULT_BAF_LOGO = '/baf-logo.png';
 export const DEFAULT_APP_LOGO = '/office-management-logo.png?v=26';
 export const DEFAULT_APP_TITLE = 'Office Management Application';
 
+// Display name for the default office: the unit name "155 UASU BAF" was removed
+// from the app's public branding at the owner's request (2026-11-30). The internal
+// office code '155-UASU' is unchanged, so existing cloud data stays linked.
+export const DEFAULT_OFFICE_DISPLAY_NAME = 'Office Management';
+export function sanitizeDefaultOfficeDisplayName(name?: string | null): string {
+  const n = String(name || '').trim();
+  if (!n || n.toUpperCase() === '155 UASU BAF' || n.toUpperCase() === '155 UASU') {
+    return DEFAULT_OFFICE_DISPLAY_NAME;
+  }
+  return n;
+}
+
 export function normalizeOfficeLogoUrl(rawLogo?: string, is155: boolean = false): string {
   const s = String(rawLogo || '').trim();
   if (!s) return is155 ? '/155-uasu-baf-logo.png?v=26' : DEFAULT_BAF_LOGO;
@@ -272,7 +284,7 @@ export function syncBrowserTabIdentity(
       rawName === 'Office Management Application' ||
       rawName === 'Office Management System';
 
-    const cleanName = isGenericName ? String(identity.officeName || '155 UASU BAF').trim() : rawName;
+    const cleanName = isGenericName ? String(identity.officeName || DEFAULT_OFFICE_DISPLAY_NAME).trim() : rawName;
     const passedLogo = String(officeLogo || '').trim();
     const isPassedGenericLogo =
       !passedLogo ||
@@ -1077,9 +1089,7 @@ export function getActiveOfficeIdentity(): {
   }
 
   return {
-    officeName:
-      (profileOverride?.officeName && String(profileOverride.officeName).trim()) ||
-      '155 UASU BAF',
+    officeName: sanitizeDefaultOfficeDisplayName(profileOverride?.officeName),
     officeLogo: normalizeOfficeLogoUrl(
       profileOverride?.officeLogo && String(profileOverride.officeLogo).trim(),
       true
@@ -1102,7 +1112,7 @@ export function updateActiveOfficeProfile(profile: Partial<OfficeProfileData>): 
   const rawNextSlogan =
     profile.officeSlogan !== undefined ? profile.officeSlogan : current.officeSlogan;
   const nextProfile: OfficeProfileData = {
-    officeName: String(profile.officeName ?? current.officeName ?? '155 UASU BAF').trim() || '155 UASU BAF',
+    officeName: String(profile.officeName ?? current.officeName ?? DEFAULT_OFFICE_DISPLAY_NAME).trim() || DEFAULT_OFFICE_DISPLAY_NAME,
     officeLogo: String(profile.officeLogo ?? current.officeLogo ?? DEFAULT_BAF_LOGO).trim() || DEFAULT_BAF_LOGO,
     officeSlogan: sanitizeOfficeSlogan(rawNextSlogan, isDefault155),
     officeBase: String(profile.officeBase ?? current.officeBase ?? 'BAF BASE ZHR').trim() || 'BAF BASE ZHR',
@@ -2326,9 +2336,12 @@ function isMasterCooldownActive(cooldownKey: string, memoryTimestamp: number): b
   if (memoryTimestamp > 0 && now - memoryTimestamp < MASTER_READ_COOLDOWN_MS) {
     return true;
   }
-  if (typeof window !== 'undefined' && window.sessionStorage) {
+  if (typeof window !== 'undefined' && window.localStorage) {
     try {
-      const saved = Number(window.sessionStorage.getItem(cooldownKey) || 0);
+      // localStorage (not sessionStorage) so the 30-min cooldown survives new tabs
+      // and page reloads — with sessionStorage every new tab re-scanned whole
+      // Firestore collections (registered_offices etc.) and drained the daily quota.
+      const saved = Number(window.localStorage.getItem(cooldownKey) || 0);
       if (saved > 0 && now - saved < MASTER_READ_COOLDOWN_MS) {
         return true;
       }
@@ -2339,9 +2352,9 @@ function isMasterCooldownActive(cooldownKey: string, memoryTimestamp: number): b
 
 function markMasterCooldownTimestamp(cooldownKey: string): number {
   const now = Date.now();
-  if (typeof window !== 'undefined' && window.sessionStorage) {
+  if (typeof window !== 'undefined' && window.localStorage) {
     try {
-      window.sessionStorage.setItem(cooldownKey, String(now));
+      window.localStorage.setItem(cooldownKey, String(now));
     } catch {}
   }
   return now;
@@ -3670,7 +3683,7 @@ function getDefault155OfficeProfile(): OfficeProfileData {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
         return {
-          officeName: String(parsed.officeName || '155 UASU BAF').trim() || '155 UASU BAF',
+          officeName: sanitizeDefaultOfficeDisplayName(parsed.officeName),
           officeLogo: normalizeOfficeLogoUrl(parsed.officeLogo, true),
           officeSlogan:
             String(parsed.officeSlogan || 'Intel • Surveillance • Strike').trim() ||
@@ -3681,7 +3694,7 @@ function getDefault155OfficeProfile(): OfficeProfileData {
     }
   } catch {}
   return {
-    officeName: '155 UASU BAF',
+    officeName: DEFAULT_OFFICE_DISPLAY_NAME,
     officeLogo: '/155-uasu-baf-logo.png',
     officeSlogan: 'Intel • Surveillance • Strike',
     officeBase: 'BAF BASE ZHR',

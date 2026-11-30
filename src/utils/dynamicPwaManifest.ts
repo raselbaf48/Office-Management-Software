@@ -6,7 +6,7 @@ export interface DynamicPWAOfficeIdentity {
   officeBase?: string;
 }
 
-const DEFAULT_OFFICE_NAME = '155 UASU BAF';
+const DEFAULT_OFFICE_NAME = 'Office Management';
 const PWA_ASSET_VERSION = '26';
 const UASU_192_ICON = `/pwa-192x192-trans.png?v=${PWA_ASSET_VERSION}`;
 const UASU_512_ICON = `/pwa-512x512-trans.png?v=${PWA_ASSET_VERSION}`;

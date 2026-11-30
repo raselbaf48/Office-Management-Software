@@ -209,7 +209,7 @@ export const DutyConflictMonitor: React.FC<DutyConflictMonitorProps> = ({
         <div>
           <div className="flex items-center space-x-2 text-rose-600 dark:text-rose-400 text-xs font-black uppercase tracking-wider">
             <ShieldAlert className="w-4 h-4" />
-            <span>Smart Duty Governance • 155 UASU BAF</span>
+            <span>Smart Duty Governance</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
             Duty Conflict Monitor

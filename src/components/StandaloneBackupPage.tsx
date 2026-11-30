@@ -491,7 +491,7 @@ export const StandaloneBackupPage: React.FC<StandaloneBackupPageProps> = ({ onBa
             <Logo155UASU className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
             <div className="min-w-0">
               <div className="text-[9px] sm:text-[10px] font-bold tracking-widest text-emerald-600 dark:text-emerald-400 uppercase truncate">
-                155 UASU BAF • BASE ZHR
+                OFFICE MANAGEMENT
               </div>
               <h1 className="text-xs sm:text-base font-black text-slate-900 dark:text-white tracking-tight leading-tight truncate">
                 Database Cloud Sync & Backup

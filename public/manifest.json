@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "short_name": "155 UASU BAF",
-  "name": "155 UASU BAF",
+  "short_name": "Office Mgmt",
+  "name": "Office Management",
   "description": "Military personnel duty register, parade state tracker, TDY register, and monthly roster management system.",
   "icons": [
     {

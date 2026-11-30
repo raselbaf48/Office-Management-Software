@@ -65,7 +65,7 @@ export const FlightsMiniView: React.FC<FlightsMiniViewProps> = ({
         <div>
           <div className="flex items-center space-x-2 text-emerald-700 dark:text-emerald-400 text-xs font-black uppercase tracking-wider">
             <Building2 className="w-4 h-4" />
-            <span>Organizational Structure • 155 UASU BAF</span>
+            <span>Organizational Structure</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
             Flights & Section Roster

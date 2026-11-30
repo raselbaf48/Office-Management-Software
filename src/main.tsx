@@ -78,7 +78,7 @@ class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState>
             <div className="w-12 h-12 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center mx-auto text-2xl font-bold">
               !
             </div>
-            <h2 className="text-xl font-bold tracking-wide">155 UASU BAF Application</h2>
+            <h2 className="text-xl font-bold tracking-wide">Office Management Application</h2>
             <div className="text-left bg-slate-950/80 p-3 rounded-lg border border-slate-800 text-xs font-mono text-rose-300 max-h-36 overflow-y-auto break-all">
               {this.state.error?.stack || this.state.error?.message || 'Unknown render exception'}
             </div>
