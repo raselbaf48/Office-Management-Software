@@ -2712,7 +2712,7 @@ export const ParadeStateFormattedView: React.FC<ParadeStateFormattedViewProps> =
  {/* OFFICIAL SIGNATURE FOOTER */}
  <div
  data-pdf-keep-together="true"
- className={`flex justify-between items-end pt-1 ${fromDate !== toDate ? 'hidden print:hidden' : ''} text-black`}
+ className={`grid grid-cols-3 items-end pt-1 ${fromDate !== toDate ? 'hidden print:hidden' : ''} text-black`}
  style={{ fontFamily: 'Arial, sans-serif', fontSize: '12pt' }}
  >
  {/* LEFT SIGNATURE BLOCK (Prepared By) */}
@@ -2723,7 +2723,7 @@ export const ParadeStateFormattedView: React.FC<ParadeStateFormattedViewProps> =
  setShowSignatureModal(true);
  }
  }}
- className={`text-left font-bold min-w-[210px] ${(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
+ className={`text-left justify-self-start font-bold min-w-[210px] ${(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
  title={(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'Click to edit Prepared By signature' : undefined}
  >
  {preparedBy.signDigitally && (
@@ -2752,11 +2752,11 @@ export const ParadeStateFormattedView: React.FC<ParadeStateFormattedViewProps> =
  setShowSignatureModal(true);
  }
  }}
- className={`text-left font-bold min-w-[210px] ${(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
+ className={`text-center justify-self-center font-bold min-w-[210px] ${(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
  title={(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'Click to edit Checked By signature' : undefined}
  >
  {checkedBy.signDigitally && (
- <div className="mb-1 text-left italic text-black select-none" style={{ fontFamily: 'Arial, sans-serif', fontSize: '12pt' }}>
+ <div className="mb-1 text-center italic text-black select-none" style={{ fontFamily: 'Arial, sans-serif', fontSize: '12pt' }}>
  <span className="font-bold underline">
  {checkedBy.digitalSignatureText || checkedBy.name}
  </span>
@@ -2781,7 +2781,7 @@ export const ParadeStateFormattedView: React.FC<ParadeStateFormattedViewProps> =
  setShowSignatureModal(true);
  }
  }}
- className={`text-left font-bold min-w-[210px] ${(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
+ className={`text-left justify-self-end font-bold min-w-[210px] ${(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
  title={(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'Click to edit Authorized By signature' : undefined}
  >
  {authorizedBy.signDigitally && (

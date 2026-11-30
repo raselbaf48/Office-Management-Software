@@ -2156,11 +2156,11 @@ export const PrintableParadeStateModal: React.FC<PrintableParadeStateModalProps>
 
  {/* OFFICIAL SIGNATURE FOOTER */}
  <div
- className={`flex justify-between items-end pt-1 ${fromDate !== toDate ? 'hidden print:hidden' : ''} text-slate-900 dark:text-white text-xs`}
+ className={`grid grid-cols-3 items-end pt-1 ${fromDate !== toDate ? 'hidden print:hidden' : ''} text-slate-900 dark:text-white text-xs`}
  style={{ fontFamily: 'Arial, sans-serif' }}
  >
  {/* LEFT SIGNATURE BLOCK (Prepared By) */}
- <div className="text-left font-bold min-w-[210px]">
+ <div className="text-left justify-self-start font-bold min-w-[210px]">
  {preparedBy.signDigitally && (
  <div className="mb-1 text-left font-serif italic text-xs text-slate-900 dark:text-white select-none">
  <span className="font-bold underline">
@@ -2180,9 +2180,9 @@ export const PrintableParadeStateModal: React.FC<PrintableParadeStateModalProps>
  </div>
 
  {/* MIDDLE SIGNATURE BLOCK (Checked By) */}
- <div className="text-left font-bold min-w-[210px]">
+ <div className="text-center justify-self-center font-bold min-w-[210px]">
  {checkedBy.signDigitally && (
- <div className="mb-1 text-left font-serif italic text-xs text-slate-900 dark:text-white select-none">
+ <div className="mb-1 text-center font-serif italic text-xs text-slate-900 dark:text-white select-none">
  <span className="font-bold underline">
  {checkedBy.digitalSignatureText || checkedBy.name}
  </span>
@@ -2200,7 +2200,7 @@ export const PrintableParadeStateModal: React.FC<PrintableParadeStateModalProps>
  </div>
 
  {/* RIGHT SIGNATURE BLOCK (Authorized By) */}
- <div className="text-left font-bold min-w-[210px]">
+ <div className="text-left justify-self-end font-bold min-w-[210px]">
  {authorizedBy.signDigitally && (
  <div className="mb-1 text-left font-serif italic text-xs text-slate-900 dark:text-white select-none">
  <span className="font-bold underline">

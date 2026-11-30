@@ -534,9 +534,9 @@ export const SignatureConfigModal: React.FC<SignatureConfigModalProps> = ({
         {/* Live Alignment Preview Box with Extra Spacing */}
         <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 text-center">
           <div className="text-[10px] uppercase font-bold text-slate-400 mb-2">Live Document Signature Layout</div>
-          <div className="flex justify-between items-end text-slate-900 dark:text-slate-100 text-[11px] font-sans px-2 gap-2">
+          <div className="grid grid-cols-3 items-end text-slate-900 dark:text-slate-100 text-[11px] font-sans px-2 gap-2">
             {/* Left Preview (Prepared By) */}
-            <div className="text-left min-w-[130px]">
+            <div className="text-left justify-self-start min-w-[130px]">
               {prepared.signDigitally ? (
                 <div className="h-10 flex flex-col items-start justify-end pb-1 font-serif italic text-xs text-emerald-800 dark:text-emerald-300 select-none">
                   <span>{prepared.digitalSignatureText || prepared.name}</span>
@@ -560,16 +560,16 @@ export const SignatureConfigModal: React.FC<SignatureConfigModalProps> = ({
             </div>
 
             {/* Middle Preview (Checked By) */}
-            <div className="text-left min-w-[130px]">
+            <div className="text-center justify-self-center min-w-[130px]">
               {checked.signDigitally ? (
-                <div className="h-10 flex flex-col items-start justify-end pb-1 font-serif italic text-xs text-emerald-800 dark:text-emerald-300 select-none">
+                <div className="h-10 flex flex-col items-center justify-end pb-1 font-serif italic text-xs text-emerald-800 dark:text-emerald-300 select-none">
                   <span>{checked.digitalSignatureText || checked.name}</span>
                   <span className="text-[8px] font-mono not-italic text-emerald-600 dark:text-emerald-400">
                     [Digitally Signed]
                   </span>
                 </div>
               ) : (
-                <div className="h-10 flex items-end justify-start pb-1 text-[9px] text-slate-400 italic">
+                <div className="h-10 flex items-end justify-center pb-1 text-[9px] text-slate-400 italic">
                   (Checked By)
                 </div>
               )}
@@ -584,7 +584,7 @@ export const SignatureConfigModal: React.FC<SignatureConfigModalProps> = ({
             </div>
 
             {/* Right Preview (Authorized By) */}
-            <div className="text-left min-w-[130px]">
+            <div className="text-left justify-self-end min-w-[130px]">
               {authorized.signDigitally ? (
                 <div className="h-10 flex flex-col items-start justify-end pb-1 font-serif italic text-xs text-emerald-800 dark:text-emerald-300 select-none">
                   <span>{authorized.digitalSignatureText || authorized.name}</span>
