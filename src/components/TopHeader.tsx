@@ -63,7 +63,7 @@ const CloudSyncButton = () => {
     tooltip = `Firebase Quota শেষ • Local Cloud চালু আছে${pendingCount > 0 ? ` (${pendingCount}টি পরিবর্তন অপেক্ষমাণ)` : ''} — ক্লিক করে ব্যাকআপ/রিস্টোর ও লগ দেখুন`;
     IconComponent = Cloud;
   } else if (isSyncing) {
-    iconColorClass = 'text-indigo-500 dark:text-indigo-400 animate-pulse';
+    iconColorClass = 'text-indigo-500 dark:text-indigo-400';
     tooltip = 'Firebase Cloud Syncing চলছে... — ক্লিক করে ব্যাকআপ, রিস্টোর ও লগ দেখুন';
     IconComponent = Cloud;
   } else if (!isOnline || !isFirebaseConfigured) {
@@ -72,25 +72,34 @@ const CloudSyncButton = () => {
       ? 'ইন্টারনেট অফলাইন (Local Cloud সক্রিয়) — ক্লিক করে ব্যাকআপ/রিস্টোর ও লগ দেখুন'
       : 'Firebase কনফিগার করা নেই — ক্লিক করে Local Cloud দেখুন';
     IconComponent = CloudOff;
-  } else if (backupStale) {
-    iconColorClass = 'text-amber-500 dark:text-amber-400';
-    tooltip = 'Google Drive backup ৭ দিনের বেশি হয়নি — ক্লিক করে ব্যাকআপ নিন (ডেটা সুরক্ষায় জরুরি)';
-    IconComponent = Cloud;
   } else if (pendingCount > 0) {
     iconColorClass = 'text-sky-500 dark:text-sky-400';
     tooltip = `${pendingCount}টি পরিবর্তন ক্লাউড ব্যাকআপের জন্য অপেক্ষমাণ — ক্লিক করে ম্যানুয়াল ব্যাকআপ/রিস্টোর ও লগ দেখুন`;
     IconComponent = Cloud;
   }
 
+  const isSyncedState =
+    !quotaExceeded && !isSyncing && isOnline && isFirebaseConfigured && pendingCount === 0;
+  const showStaleDot = isSyncedState && backupStale;
+  if (showStaleDot) {
+    tooltip = 'Firebase Cloud Synced (সব ডাটা আপডেটেড) • তবে Google Drive backup ৭ দিনের বেশি হয়নি — ক্লিক করে ব্যাকআপ নিন';
+  }
+
   return (
     <button
       type="button"
       onClick={handleOpenBackup}
-      className={`p-1.5 rounded-lg transition-transform hover:scale-110 active:scale-95 cursor-pointer bg-transparent border-0 shadow-none ${iconColorClass}`}
+      className={`relative p-1.5 rounded-lg transition-transform hover:scale-110 active:scale-95 cursor-pointer bg-transparent border-0 shadow-none ${iconColorClass}`}
       title={tooltip}
       aria-label="Cloud Backup, Restore & Sync Logs"
     >
-      <IconComponent strokeWidth={2.35} className="w-[22px] h-[22px]" />
+      <span className="relative inline-flex items-center justify-center">
+        {isSyncing && <span className="rgb-sync-ring" aria-hidden="true" />}
+        <IconComponent strokeWidth={2.35} className="w-[22px] h-[22px] relative" />
+        {showStaleDot && (
+          <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 border border-white dark:border-slate-900" aria-hidden="true" />
+        )}
+      </span>
     </button>
   );
 };
