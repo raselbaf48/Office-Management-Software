@@ -117,8 +117,8 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
   exportMode = 'ALL',
   targetDate,
 }) => {
-  // Offices other than the default 155 office have no Flights — hide every
-  // Flight filter/section for them (they are grouped by trade instead).
+  // Offices other than the default 155 office have no Flights — every
+  // Flight filter/section is presented by Trade for them instead.
   const officeHasFlights = doesOfficeHaveFlights();
 
   // Completely filter out any disabled duties from Duty List so they never appear in print
@@ -172,7 +172,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
 
   const daysArray = Array.from({ length: 31 }, (_, i) => i + 1);
 
-  const [currentFlightFilter, setCurrentFlightFilter] = useState<FlightName | 'Overall'>(
+  const [currentGroupFilter, setCurrentGroupFilter] = useState<FlightName | 'Overall'>(
     selectedFlightFilter || 'Overall'
   );
 
@@ -226,10 +226,10 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
   }, [targetDate]);
 
   useEffect(() => {
-    setCurrentFlightFilter(selectedFlightFilter || 'Overall');
+    setCurrentGroupFilter(selectedFlightFilter || 'Overall');
   }, [selectedFlightFilter]);
 
-  const isFlightFiltered = officeHasFlights && Boolean(currentFlightFilter && currentFlightFilter !== 'Overall');
+  const isGroupFiltered = Boolean(currentGroupFilter && currentGroupFilter !== 'Overall');
 
   // Section inclusion filter states
   const [showDutyRatio, setShowDutyRatio] = useState<boolean>(exportMode !== 'MANPOWER_ONLY');
@@ -297,19 +297,19 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
     }
   };
 
-  const flightMonthTotal = useMemo(() => {
-    if (!isFlightFiltered) return 0;
+  const groupMonthTotal = useMemo(() => {
+    if (!isGroupFiltered) return 0;
     return matrix
       .filter(t => !t.isDisabled)
       .reduce((total, table) => {
-        const rowData = table.data[currentFlightFilter as FlightName] || [];
+        const rowData = table.data[currentGroupFilter as FlightName] || [];
         return total + rowData.reduce((a, b) => a + b, 0);
       }, 0);
-  }, [matrix, currentFlightFilter, isFlightFiltered]);
+  }, [matrix, currentGroupFilter, isGroupFiltered]);
 
   const getPageMainTitle = () => {
-    if (isFlightFiltered) {
-      return `OFFICIAL ${currentFlightFilter.toUpperCase()} DUTY SCHEDULE`;
+    if (isGroupFiltered) {
+      return `OFFICIAL ${currentGroupFilter.toUpperCase()} DUTY SCHEDULE`;
     }
     if (showDutyRatio && !showManpower && !showDistribution && !showTotalDuty) {
       return 'OFFICIAL DUTY RATIO MATRIX';
@@ -411,40 +411,90 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
     });
   }, [targetDate]);
 
+  // Grouping dimension: Flights for the 155 office, distinct Trades otherwise
+  // (mirrors the `flights` computation in DutyRatioMatrixViewV2).
+  const groups: string[] = useMemo(() => {
+    if (officeHasFlights) return ['Mechanics', 'Avionics', 'GCS', 'Admin'];
+    const distinctTrades = Array.from(
+      new Set(
+        nominalRollAirmen
+          .map(a => String(a.trade || '').trim())
+          .filter(tr => tr && tr !== '-' && tr !== 'N/A')
+      )
+    );
+    return distinctTrades.length > 0 ? distinctTrades : ['General'];
+  }, [officeHasFlights, nominalRollAirmen]);
+
+  // Whether an airman belongs to a given filter group (by flight or by trade)
+  const matchesGroup = (a: { flightName?: string; trade?: string }, group: string): boolean =>
+    officeHasFlights ? a.flightName === group : a.trade === group;
+
+  // Effective Manpower rows: flight buckets in flight mode; per-trade counts
+  // from the nominal roll (Sgt vs Cpl & Below) in trade mode.
+  const manpowerRows: Array<{ name: string; sgt: number; cpl: number }> = officeHasFlights
+    ? [
+        { name: 'Mech', sgt: currentManpower.mechSgt, cpl: currentManpower.mechCpl },
+        { name: 'Avi', sgt: currentManpower.aviSgt, cpl: currentManpower.aviCpl },
+        { name: 'GCS', sgt: currentManpower.gcsSgt, cpl: currentManpower.gcsCpl },
+        { name: 'Admin', sgt: currentManpower.adminSgt, cpl: currentManpower.adminCpl }
+      ]
+    : groups.map(tr => {
+        const members = nominalRollAirmen.filter(a => a.trade === tr);
+        const sgt = members.filter(a => a.rank === 'Sgt').length;
+        return { name: tr, sgt, cpl: members.length - sgt };
+      });
+
+  const manpowerTotalSgt = officeHasFlights ? totalSgt : manpowerRows.reduce((sum, r) => sum + r.sgt, 0);
+  const manpowerTotalCpl = officeHasFlights ? totalCpl : manpowerRows.reduce((sum, r) => sum + r.cpl, 0);
+  const manpowerTotalAll = manpowerTotalSgt + manpowerTotalCpl;
+
   const calculatedMatrixDistributions = useMemo(() => {
     if (!matrix) return {};
     const exactRatios = calculateExactDutyRatios(matrix, currentManpower);
     const result: Record<string, Record<string, { autoVal: number, exactVal: number }>> = {};
-    const flights = ['Mechanics', 'Avionics', 'GCS', 'Admin'];
+    const flightKeys: FlightName[] = ['Mechanics', 'Avionics', 'GCS', 'Admin'];
 
     matrix.forEach(t => {
       result[t.id] = {};
-      flights.forEach(fl => {
-        const exactVal = exactRatios[t.id]?.[fl as FlightName] ?? 0;
+      groups.forEach((gr, idx) => {
+        // The exact-ratio engine is keyed by flight. In trade mode, map each
+        // trade positionally to a flight key (same mapping as
+        // DutyRatioMatrixViewV2's getFlightTarget) but store the result
+        // under the group (trade) name.
+        const exactKey = officeHasFlights ? gr : (flightKeys[idx] || 'Admin');
+        const exactVal = exactRatios[t.id]?.[exactKey as FlightName] ?? 0;
         const autoVal = roundDutyByRule(exactVal);
-        result[t.id][fl] = { autoVal, exactVal };
+        result[t.id][gr] = { autoVal, exactVal };
       });
     });
-    
+
     return result;
-  }, [matrix, currentManpower]);
+  }, [matrix, currentManpower, groups, officeHasFlights]);
 
   const handleExportExcel = () => {
     setShowExportMenu(false);
     const displayDt = formatDisplayDate(targetDate);
     const fileName = `Duty Ratio - ${getActiveOfficeIdentity().officeName} (Dt - ${displayDt}).xlsx`;
-    if (isFlightFiltered) {
+    if (isGroupFiltered && officeHasFlights) {
       exportFlightDutyScheduleExcel(
         matrix,
-        currentFlightFilter,
+        currentGroupFilter,
         displayDt,
         fileName
       );
-    } else if (!showDutyRatio && (showManpower || showNominalRoll)) {
-      const targetRoll = isFlightFiltered ? nominalRollAirmen.filter(a => a.flightName === currentFlightFilter) : nominalRollAirmen;
+    } else if (isGroupFiltered) {
+      // Trade mode: no flight-schedule export — export the trade-filtered
+      // manpower & nominal roll instead.
+      const targetRoll = nominalRollAirmen.filter(a => matchesGroup(a, currentGroupFilter));
       exportManpowerAndNominalRollExcel(
         currentManpower,
         targetRoll,
+        fileName
+      );
+    } else if (!showDutyRatio && (showManpower || showNominalRoll)) {
+      exportManpowerAndNominalRollExcel(
+        currentManpower,
+        nominalRollAirmen,
         fileName
       );
     } else {
@@ -524,25 +574,22 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
               </button>
             </div>
 
-            {/* Flight Filter (only for offices that have Flights) */}
-            {officeHasFlights && (
+            {/* Group Filter: by Flight (155 office) or by Trade (other offices) */}
             <div className="flex items-center bg-slate-800/90 border border-slate-700 p-0.5 rounded-xl">
-              <span className="text-[10px] font-bold text-slate-400 px-2 uppercase tracking-wider">Flight:</span>
-              {(['Overall', 'Mechanics', 'Avionics', 'GCS', 'Admin'] as const).map(fl => (
+              <span className="text-[10px] font-bold text-slate-400 px-2 uppercase tracking-wider">{officeHasFlights ? 'Flight:' : 'Trade:'}</span>
+              {(['Overall', ...groups]).map(fl => (
                 <button
                   key={fl}
                   type="button"
-                  onClick={() => setCurrentFlightFilter(fl)}
+                  onClick={() => setCurrentGroupFilter(fl as FlightName | 'Overall')}
                   className={`px-2 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    currentFlightFilter === fl ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-300 hover:text-white hover:bg-slate-700'
+                    currentGroupFilter === fl ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-300 hover:text-white hover:bg-slate-700'
                   }`}
                 >
                   {fl}
                 </button>
               ))}
             </div>
-
-            )}
             {/* Page Setup Orientation (Default Portrait) */}
             <div className="flex items-center bg-slate-800/90 border border-slate-700 p-0.5 rounded-xl">
               <span className="text-[10px] font-bold text-slate-400 px-2 uppercase tracking-wider">Page:</span>
@@ -693,7 +740,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
           marginType="narrow"
           marginMm={narrowMargin.marginMm}
           preserveColors={true}
-          refreshKey={`${pageOrientation}-${currentFlightFilter}-${showDutyRatio}-${showManpower}-${showDistribution}-${showTotalDuty}-${showNominalRoll}-${matrix.length}-${targetDate || ''}`}
+          refreshKey={`${pageOrientation}-${currentGroupFilter}-${showDutyRatio}-${showManpower}-${showDistribution}-${showTotalDuty}-${showNominalRoll}-${matrix.length}-${targetDate || ''}`}
         >
         <div
           className={`duty-ratio-print-container w-full text-black bg-white ${pageOrientation === 'landscape' ? 'duty-ratio-print-landscape' : 'duty-ratio-print-portrait'}`}
@@ -798,18 +845,18 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
             {targetDate && <p className="font-bold text-black mt-0.5" style={{ fontSize: '12pt' }}>Date: {formatDisplayDate(targetDate)}</p>}
           </div>
 
-          {/* FLIGHT WISE VIEW (When a flight is filtered: Mechanics, Avionics, GCS, Admin) */}
-          {isFlightFiltered && (
+          {/* GROUP WISE VIEW (When a flight/trade group is filtered) */}
+          {isGroupFiltered && (
             <div className="flex flex-col gap-6 print:block print:space-y-6">
               
               {/* Consolidated Flight Duty Schedule Table */}
               {showDutyRatio && (
                 <div data-pdf-keep-together="true" className="w-full mb-4 print:w-full" style={{ pageBreakInside: "avoid", breakInside: "avoid", fontFamily: 'Arial, sans-serif' }}>
                   <div data-pdf-section-heading="true" className="flex justify-between items-center mb-1.5 w-full" style={{ lineHeight: 1.3 }}>
-                    <div className="font-bold underline uppercase" style={{ fontSize: '12pt' }}>{currentFlightFilter} Duty Schedule</div>
+                    <div className="font-bold underline uppercase" style={{ fontSize: '12pt' }}>{currentGroupFilter} Duty Schedule</div>
                     <div className="flex items-stretch border border-black" style={{ fontSize: '12pt' }}>
                       <div className="px-2.5 py-0.5 border-r border-black flex items-center justify-center text-center" style={{ backgroundColor: '#ffffff' }}>Month Total</div>
-                      <div className="px-3.5 py-0.5 font-bold flex items-center justify-center text-center" style={{ backgroundColor: '#ffffff' }}>{flightMonthTotal}</div>
+                      <div className="px-3.5 py-0.5 font-bold flex items-center justify-center text-center" style={{ backgroundColor: '#ffffff' }}>{groupMonthTotal}</div>
                     </div>
                   </div>
 
@@ -832,7 +879,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                     </thead>
                     <tbody>
                       {matrix.filter(t => !t.isDisabled).map((table, rowIdx) => {
-                        const rowData = table.data[currentFlightFilter as FlightName] || Array(31).fill(0);
+                        const rowData = table.data[currentGroupFilter as FlightName] || Array(31).fill(0);
                         const rowSum = rowData.reduce((a, b) => a + b, 0);
                         const dutyTitle = (table.serNo !== undefined ? `${table.serNo}. ` : `${rowIdx + 1}. `) + (table.title || '').replace(/\s*\(\d+\)$/, '').trim();
 
@@ -861,7 +908,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                         <td className="border border-black font-bold py-1 px-1 text-center align-middle uppercase" style={{ backgroundColor: '#cbd5e1' }}>DAILY TOTAL</td>
                         {daysArray.map(d => {
                           const dayIdx = d - 1;
-                          const daySum = matrix.filter(t => !t.isDisabled).reduce((sum, t) => sum + (t.data[currentFlightFilter as FlightName]?.[dayIdx] || 0), 0);
+                          const daySum = matrix.filter(t => !t.isDisabled).reduce((sum, t) => sum + (t.data[currentGroupFilter as FlightName]?.[dayIdx] || 0), 0);
                           return (
                             <td key={dayIdx} className="border border-black py-1 px-0 text-center align-middle font-bold" style={{ backgroundColor: d % 2 === 0 ? '#cbd5e1' : '#e2e8f0' }}>
                               {daySum > 0 ? daySum : ''}
@@ -869,7 +916,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                           );
                         })}
                         <td className="border border-black py-1 px-0.5 text-center align-middle font-bold" style={{ backgroundColor: '#cbd5e1' }}>
-                          {flightMonthTotal}
+                          {groupMonthTotal}
                         </td>
                       </tr>
                     </tbody>
@@ -877,7 +924,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                 </div>
               )}
 
-              {/* Effective Manpower for this flight */}
+              {/* Effective Manpower for this group */}
               {showManpower && (
                 <div className="w-full flex flex-col items-center justify-center my-3 print:my-2" style={{ fontFamily: 'Arial, sans-serif', fontSize: '12pt' }}>
                   <div data-pdf-keep-together="true" className="w-full max-w-md mx-auto flex flex-col items-center" style={{ pageBreakInside: "avoid", breakInside: "avoid" }}>
@@ -885,22 +932,14 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                     <table className="no-zebra border-collapse border border-black text-center bg-white text-black w-full print:min-w-0 mx-auto" style={{ fontSize: '12pt' }}>
                       <thead>
                         <tr className="bg-slate-100 print:bg-white">
-                          <th className="border border-black p-1.5 w-28 text-center align-middle">{officeHasFlights ? 'Flight' : 'Personnel'}</th>
+                          <th className="border border-black p-1.5 w-28 text-center align-middle">{officeHasFlights ? 'Flight' : 'Trade'}</th>
                           <th className="border border-black p-1.5 w-20 text-center align-middle">Sgt</th>
                           <th className="border border-black p-1.5 w-28 text-center align-middle">Cpl & Below</th>
                           <th className="border border-black p-1.5 w-20 text-center align-middle">Total</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {(officeHasFlights
-                          ? [
-                              { name: 'Mech', sgt: currentManpower.mechSgt, cpl: currentManpower.mechCpl },
-                              { name: 'Avi', sgt: currentManpower.aviSgt, cpl: currentManpower.aviCpl },
-                              { name: 'GCS', sgt: currentManpower.gcsSgt, cpl: currentManpower.gcsCpl },
-                              { name: 'Admin', sgt: currentManpower.adminSgt, cpl: currentManpower.adminCpl }
-                            ]
-                          : [{ name: 'All Personnel', sgt: totalSgt, cpl: totalCpl }]
-                        ).map(row => (
+                        {manpowerRows.map(row => (
                           <tr key={row.name} className="even:bg-gray-100 print:even:bg-gray-100">
                             <td className="border border-black p-1.5 font-semibold text-center align-middle">{row.name}</td>
                             <td className="border border-black p-1.5 text-center align-middle">{row.sgt}</td>
@@ -910,9 +949,9 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                         ))}
                         <tr className="font-bold bg-slate-100 print:bg-white">
                           <td className="border border-black p-1.5 text-center align-middle">Total</td>
-                          <td className="border border-black p-1.5 text-center align-middle">{totalSgt}</td>
-                          <td className="border border-black p-1.5 text-center align-middle">{totalCpl}</td>
-                          <td className="border border-black p-1.5 text-center align-middle">{totalSgtAndBelow}</td>
+                          <td className="border border-black p-1.5 text-center align-middle">{manpowerTotalSgt}</td>
+                          <td className="border border-black p-1.5 text-center align-middle">{manpowerTotalCpl}</td>
+                          <td className="border border-black p-1.5 text-center align-middle">{manpowerTotalAll}</td>
                         </tr>
                       </tbody>
                     </table>
@@ -920,12 +959,12 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                 </div>
               )}
 
-              {/* Nominal Roll filtered for this flight */}
+              {/* Nominal Roll filtered for this group */}
               {showNominalRoll && (
                 <div className="w-full mt-4 print:mt-3" style={{ pageBreakInside: "auto", breakInside: "auto", fontFamily: 'Arial, sans-serif', fontSize: '12pt' }}>
                   <div className="text-center mb-2">
                     <h4 className="font-bold underline text-center uppercase" style={{ fontSize: '12pt' }}>
-                      NOMINAL ROLL ({currentFlightFilter.toUpperCase()})
+                      NOMINAL ROLL ({currentGroupFilter.toUpperCase()})
                     </h4>
                     <p className="font-bold text-center text-black uppercase mt-0.5" style={{ fontSize: '12pt' }}>
                       Sgt & Below
@@ -938,18 +977,18 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                         <th className="border border-black p-1.5 w-[11%] text-center align-middle font-bold">Rank</th>
                         <th className="border border-black p-1.5 w-[26%] text-center align-middle font-bold">Name</th>
                         <th className="border border-black p-1.5 w-[18%] text-center align-middle font-bold">Trade</th>
-                        <th className="border border-black p-1.5 w-[18%] text-center align-middle font-bold">{officeHasFlights ? 'Flight' : 'Personnel'}</th>
+                        <th className="border border-black p-1.5 w-[18%] text-center align-middle font-bold">{officeHasFlights ? 'Flight' : 'Trade'}</th>
                         <th className="border border-black p-1.5 w-[20%] text-center align-middle font-bold">Disposal</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {nominalRollAirmen.filter(a => a.flightName === currentFlightFilter).map((a, idx) => (
+                      {nominalRollAirmen.filter(a => matchesGroup(a, currentGroupFilter)).map((a, idx) => (
                         <tr key={a.id} className="even:bg-gray-100 print:even:bg-gray-100">
                           <td className="border border-black p-1.5 text-center align-middle font-normal">{idx + 1}</td>
                           <td className="border border-black p-1.5 text-center align-middle font-semibold">{a.rank}</td>
                           <td className="border border-black p-1.5 px-3 text-left align-middle font-medium">{a.name}</td>
                           <td className="border border-black p-1.5 px-3 text-left align-middle">{a.trade}</td>
-                          <td className="border border-black p-1.5 px-3 text-left align-middle">{a.flightName}</td>
+                          <td className="border border-black p-1.5 px-3 text-left align-middle">{officeHasFlights ? a.flightName : a.trade}</td>
                           <td className="border border-black p-1.5 px-2 text-center align-middle font-normal">{a.disposal}</td>
                         </tr>
                       ))}
@@ -960,8 +999,8 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
             </div>
           )}
 
-          {/* OVERALL VIEW (When NOT flight filtered) */}
-          {!isFlightFiltered && (
+          {/* OVERALL VIEW (When NOT group filtered) */}
+          {!isGroupFiltered && (
             <div className="flex flex-col gap-8 print:block print:space-y-4">
               
               {/* TOP SECTION: Total Duty Table & Effective Manpower Table */}
@@ -976,7 +1015,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                         <thead>
                           <tr className="bg-slate-100 print:bg-white text-center">
                             <th className="border border-black p-1.5 text-center align-middle font-bold">Duty Name</th>
-                            <th className="border border-black p-1.5 text-center align-middle font-bold whitespace-nowrap">Eligible Flt</th>
+                            <th className="border border-black p-1.5 text-center align-middle font-bold whitespace-nowrap">Eligible {officeHasFlights ? 'Flt' : 'Trade'}</th>
                             <th className="border border-black p-1.5 text-center align-middle font-bold whitespace-nowrap">Eligible Rank</th>
                             <th className="border border-black p-1.5 text-center align-middle font-bold w-16">Total</th>
                           </tr>
@@ -1002,14 +1041,14 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                       <table className="no-zebra border-collapse border border-black text-center bg-white text-black w-full print:w-full print:min-w-0 mx-auto" style={{ fontSize: '12pt' }}>
                         <thead>
                           <tr className="bg-slate-100 print:bg-white">
-                            <th className="border border-black p-1.5 w-24 text-center align-middle">{officeHasFlights ? 'Flight' : 'Personnel'}</th>
+                            <th className="border border-black p-1.5 w-24 text-center align-middle">{officeHasFlights ? 'Flight' : 'Trade'}</th>
                             <th className="border border-black p-1.5 w-16 text-center align-middle">Sgt</th>
                             <th className="border border-black p-1.5 w-28 text-center align-middle">Cpl & Below</th>
                             <th className="border border-black p-1.5 w-16 text-center align-middle">Total</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {(officeHasFlights ? [{ name: 'Mech', sgt: currentManpower.mechSgt, cpl: currentManpower.mechCpl },{ name: 'Avi', sgt: currentManpower.aviSgt, cpl: currentManpower.aviCpl },{ name: 'GCS', sgt: currentManpower.gcsSgt, cpl: currentManpower.gcsCpl },{ name: 'Admin', sgt: currentManpower.adminSgt, cpl: currentManpower.adminCpl }] : [{ name: 'All Personnel', sgt: totalSgt, cpl: totalCpl }]).map(row => (
+                          {manpowerRows.map(row => (
                             <tr key={row.name} className="even:bg-gray-100 print:even:bg-gray-100">
                               <td className="border border-black p-1.5 text-center align-middle">{row.name}</td>
                               <td className="border border-black p-1.5 text-center align-middle">{row.sgt}</td>
@@ -1019,9 +1058,9 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                           ))}
                           <tr className="font-bold bg-slate-100 print:bg-white">
                             <td className="border border-black p-1.5 text-center align-middle">Total</td>
-                            <td className="border border-black p-1.5 text-center align-middle">{totalSgt}</td>
-                            <td className="border border-black p-1.5 text-center align-middle">{totalCpl}</td>
-                            <td className="border border-black p-1.5 text-center align-middle">{totalSgtAndBelow}</td>
+                            <td className="border border-black p-1.5 text-center align-middle">{manpowerTotalSgt}</td>
+                            <td className="border border-black p-1.5 text-center align-middle">{manpowerTotalCpl}</td>
+                            <td className="border border-black p-1.5 text-center align-middle">{manpowerTotalAll}</td>
                           </tr>
                         </tbody>
                       </table>
@@ -1076,15 +1115,14 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                     </table>
                   </div>
 
-                  {/* DISTRIBUTION AS PER FLIGHT Table (only for offices that have Flights) */}
-                  {officeHasFlights && (
+                  {/* DISTRIBUTION AS PER FLIGHT / TRADE Table */}
                   <div data-pdf-keep-together="true" className="w-full print:w-full print:mt-2 print:block print:overflow-visible" style={{ pageBreakInside: "avoid", breakInside: "avoid" }}>
-                    <h4 className="font-bold underline text-center mb-2" style={{ fontSize: '12pt' }}>DISTRIBUTION AS PER FLIGHT</h4>
+                    <h4 className="font-bold underline text-center mb-2" style={{ fontSize: '12pt' }}>DISTRIBUTION AS PER {officeHasFlights ? 'FLIGHT' : 'TRADE'}</h4>
                     <div className="text-center font-bold underline mb-1" style={{ fontSize: '12pt' }}>FORMULA</div>
                     <table className="no-zebra border-collapse border border-black text-center bg-white text-black w-full print:w-full print:min-w-0" style={{ fontSize: '12pt' }}>
                       <thead>
                         <tr className="bg-slate-100 print:bg-white">
-                          <th className="border border-black p-1.5 w-40 text-center align-middle" rowSpan={2}>DUTY PER FLIGHT</th>
+                          <th className="border border-black p-1.5 w-40 text-center align-middle" rowSpan={2}>DUTY PER {officeHasFlights ? 'FLIGHT' : 'TRADE'}</th>
                           {matrix.filter(t => !t.isDisabled).map(t => (
                             <th key={t.id} className="border border-black p-1 text-center align-middle">{t.title.split('(')[0].trim()}</th>
                           ))}
@@ -1097,29 +1135,31 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                             return (
                               <td key={`f-${t.id}`} className="border border-black p-1 leading-tight text-black text-center align-middle" style={{ fontSize: '12pt' }}>
                                 Per Person {t.title.split('(')[0].trim()} x<br/>
-                                Total {isCplOnly ? 'Cpl & Below' : 'Sgt & Below'} of Flight
+                                Total {isCplOnly ? 'Cpl & Below' : 'Sgt & Below'} of {officeHasFlights ? 'Flight' : 'Trade'}
                               </td>
                             );
                           })}
                         </tr>
                       </thead>
                       <tbody>
-                        {['Mechanics', 'Avionics', 'GCS', 'Admin'].map(fl => {
-                          const displayFl = fl === 'Mechanics' ? 'MECHANICS FLT' : fl === 'Avionics' ? 'AVIONICS FLT' : fl === 'GCS' ? 'GCS FLT' : 'ADMIN FLT';
+                        {groups.map(gr => {
+                          const displayFl = officeHasFlights
+                            ? (gr === 'Mechanics' ? 'MECHANICS FLT' : gr === 'Avionics' ? 'AVIONICS FLT' : gr === 'GCS' ? 'GCS FLT' : 'ADMIN FLT')
+                            : gr.toUpperCase();
                           let flightSum = 0;
                           matrix.filter(t => !t.isDisabled).forEach(t => {
-                            const val = t.flightTargets?.[fl as keyof typeof t.flightTargets] !== undefined
-                              ? t.flightTargets[fl as keyof typeof t.flightTargets]
-                              : (calculatedMatrixDistributions[t.id]?.[fl]?.autoVal || 0);
+                            const val = t.flightTargets?.[gr as keyof typeof t.flightTargets] !== undefined
+                              ? t.flightTargets[gr as keyof typeof t.flightTargets]
+                              : (calculatedMatrixDistributions[t.id]?.[gr]?.autoVal || 0);
                             flightSum += val;
                           });
                           return (
-                            <tr key={fl} className="even:bg-gray-100 print:even:bg-gray-100">
+                            <tr key={gr} className="even:bg-gray-100 print:even:bg-gray-100">
                               <td className="border border-black p-1 text-center align-middle px-2 font-bold">{displayFl}</td>
                               {matrix.filter(t => !t.isDisabled).map(t => {
-                                const val = t.flightTargets?.[fl as keyof typeof t.flightTargets] !== undefined
-                                  ? t.flightTargets[fl as keyof typeof t.flightTargets]
-                                  : (calculatedMatrixDistributions[t.id]?.[fl]?.autoVal || 0);
+                                const val = t.flightTargets?.[gr as keyof typeof t.flightTargets] !== undefined
+                                  ? t.flightTargets[gr as keyof typeof t.flightTargets]
+                                  : (calculatedMatrixDistributions[t.id]?.[gr]?.autoVal || 0);
                                 return <td key={t.id} className="border border-black p-1 text-center align-middle">{val}</td>;
                               })}
                               <td className="border border-black p-1 font-bold text-center align-middle bg-slate-50 print:bg-white">{flightSum}</td>
@@ -1130,10 +1170,10 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                           <td className="border border-black p-1.5 text-center align-middle px-2 uppercase">Total Duty</td>
                           {matrix.filter(t => !t.isDisabled).map(t => {
                             let colTotal = 0;
-                            ['Mechanics', 'Avionics', 'GCS', 'Admin'].forEach(fl => {
-                              const val = t.flightTargets?.[fl as keyof typeof t.flightTargets] !== undefined
-                                ? t.flightTargets[fl as keyof typeof t.flightTargets]
-                                : (calculatedMatrixDistributions[t.id]?.[fl]?.autoVal || 0);
+                            groups.forEach(gr => {
+                              const val = t.flightTargets?.[gr as keyof typeof t.flightTargets] !== undefined
+                                ? t.flightTargets[gr as keyof typeof t.flightTargets]
+                                : (calculatedMatrixDistributions[t.id]?.[gr]?.autoVal || 0);
                               colTotal += val;
                             });
                             const isMismatch = colTotal !== t.totalRequiredMonth;
@@ -1147,10 +1187,10 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                             {(() => {
                               let totalAll = 0;
                               matrix.filter(t => !t.isDisabled).forEach(t => {
-                                ['Mechanics', 'Avionics', 'GCS', 'Admin'].forEach(fl => {
-                                  const val = t.flightTargets?.[fl as keyof typeof t.flightTargets] !== undefined
-                                    ? t.flightTargets[fl as keyof typeof t.flightTargets]
-                                    : (calculatedMatrixDistributions[t.id]?.[fl]?.autoVal || 0);
+                                groups.forEach(gr => {
+                                  const val = t.flightTargets?.[gr as keyof typeof t.flightTargets] !== undefined
+                                    ? t.flightTargets[gr as keyof typeof t.flightTargets]
+                                    : (calculatedMatrixDistributions[t.id]?.[gr]?.autoVal || 0);
                                   totalAll += val;
                                 });
                               });
@@ -1161,7 +1201,6 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                       </tbody>
                     </table>
                   </div>
-                  )}
                 </div>
               )}
               
@@ -1209,7 +1248,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                               </tr>
                             </thead>
                             <tbody>
-                              {['Mechanics', 'Avionics', 'GCS', 'Admin'].map((fl, i) => {
+                              {groups.map((fl, i) => {
                                 const flName = fl as FlightName;
                                 const rowData = table.data[flName] || Array(31).fill(0);
                                 const rowSum = rowData.reduce((a, b) => a + b, 0);
@@ -1237,7 +1276,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                                 <td className={`border border-black font-bold ${cellPy} px-0.5 text-center align-middle`} style={{ backgroundColor: '#cbd5e1' }}>Total</td>
                                 {chunk.map((d) => {
                                   const i = d - 1;
-                                  const sum = ['Mechanics', 'Avionics', 'GCS', 'Admin'].reduce((acc, fl) => {
+                                  const sum = groups.reduce((acc, fl) => {
                                     const val = table.data[fl as FlightName]?.[i] || 0;
                                     return acc + val;
                                   }, 0);
@@ -1250,7 +1289,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                                 <td className={`border border-black ${cellPy} px-0.5 text-center align-middle font-bold`} style={{ backgroundColor: '#cbd5e1' }}>
                                   {chunk.reduce((monthAcc, d) => {
                                     const i = d - 1;
-                                    const dailySum = ['Mechanics', 'Avionics', 'GCS', 'Admin'].reduce((acc, fl) => {
+                                    const dailySum = groups.reduce((acc, fl) => {
                                       return acc + (table.data[fl as FlightName]?.[i] || 0);
                                     }, 0);
                                     return monthAcc + dailySum;
@@ -1266,7 +1305,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                                       if (table.totalRequiredDaily && (table.totalRequiredDaily * 31 === table.totalRequiredMonth)) {
                                           req = table.totalRequiredDaily;
                                       } else {
-                                          req = ['Mechanics', 'Avionics', 'GCS', 'Admin'].reduce((acc, fl) => acc + (table.data[fl as FlightName]?.[i] || 0), 0);
+                                          req = groups.reduce((acc, fl) => acc + (table.data[fl as FlightName]?.[i] || 0), 0);
                                       }
                                   }
                                   return (
@@ -1304,7 +1343,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                         <th className="border border-black p-1.5 w-[11%] text-center align-middle font-bold">Rank</th>
                         <th className="border border-black p-1.5 w-[26%] text-center align-middle font-bold">Name</th>
                         <th className="border border-black p-1.5 w-[18%] text-center align-middle font-bold">Trade</th>
-                        <th className="border border-black p-1.5 w-[18%] text-center align-middle font-bold">{officeHasFlights ? 'Flight' : 'Personnel'}</th>
+                        <th className="border border-black p-1.5 w-[18%] text-center align-middle font-bold">{officeHasFlights ? 'Flight' : 'Trade'}</th>
                         <th className="border border-black p-1.5 w-[20%] text-center align-middle font-bold">Disposal</th>
                       </tr>
                     </thead>
@@ -1315,7 +1354,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                           <td className="border border-black p-1.5 text-center align-middle font-semibold">{a.rank}</td>
                           <td className="border border-black p-1.5 px-3 text-left align-middle font-medium">{a.name}</td>
                           <td className="border border-black p-1.5 px-3 text-left align-middle">{a.trade}</td>
-                          <td className="border border-black p-1.5 px-3 text-left align-middle">{a.flightName}</td>
+                          <td className="border border-black p-1.5 px-3 text-left align-middle">{officeHasFlights ? a.flightName : a.trade}</td>
                           <td className="border border-black p-1.5 px-2 text-center align-middle font-normal">{a.disposal}</td>
                         </tr>
                       ))}
