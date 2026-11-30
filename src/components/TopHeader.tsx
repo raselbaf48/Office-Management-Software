@@ -46,6 +46,14 @@ const CloudSyncButton = () => {
 
   const isSyncing = syncState.status === 'syncing';
 
+  // Drive backup staleness: warn when the last Google Drive backup is older
+  // than 7 days (or never taken), so offices keep an off-device copy.
+  let backupStale = false;
+  try {
+    const last = window.localStorage.getItem('baf_drive_last_backup');
+    backupStale = !last || Date.now() - new Date(last).getTime() > 7 * 24 * 60 * 60 * 1000;
+  } catch {}
+
   let iconColorClass = 'text-emerald-500 dark:text-emerald-400';
   let tooltip = 'Firebase Cloud Synced (সব ডাটা আপডেটেড) — ক্লিক করে Local ও Firebase Cloud ব্যাকআপ, রিস্টোর ও লগ দেখুন';
   let IconComponent: any = Cloud;
@@ -64,6 +72,10 @@ const CloudSyncButton = () => {
       ? 'ইন্টারনেট অফলাইন (Local Cloud সক্রিয়) — ক্লিক করে ব্যাকআপ/রিস্টোর ও লগ দেখুন'
       : 'Firebase কনফিগার করা নেই — ক্লিক করে Local Cloud দেখুন';
     IconComponent = CloudOff;
+  } else if (backupStale) {
+    iconColorClass = 'text-amber-500 dark:text-amber-400';
+    tooltip = 'Google Drive backup ৭ দিনের বেশি হয়নি — ক্লিক করে ব্যাকআপ নিন (ডেটা সুরক্ষায় জরুরি)';
+    IconComponent = Cloud;
   } else if (pendingCount > 0) {
     iconColorClass = 'text-sky-500 dark:text-sky-400';
     tooltip = `${pendingCount}টি পরিবর্তন ক্লাউড ব্যাকআপের জন্য অপেক্ষমাণ — ক্লিক করে ম্যানুয়াল ব্যাকআপ/রিস্টোর ও লগ দেখুন`;
