@@ -56,26 +56,50 @@ class TabErrorBoundary extends Component<{ children: ReactNode; tabKey: string }
   }
 }
 
-import { NominalRoll } from './components/NominalRoll';
-import { FlightsMiniView } from './components/FlightsMiniView';
-import { LeaveRegisterView } from './components/LeaveRegisterView';
-import { TdyRegisterView } from './components/TdyRegisterView';
-import { DeploymentRegisterView } from './components/DeploymentRegisterView';
-import { IdaCenterDutyView } from './components/IdaCenterDutyView';
-import { MonthlyDutyRegister } from './components/MonthlyDutyRegister';
-import { DutyRosterPeriodView } from './components/DutyRosterPeriodView';
-import { DutyRatioMatrixView } from './components/DutyRatioMatrixViewV2';
-import { DutyAnalytics } from './components/DutyAnalytics';
-import { DutyConflictMonitor } from './components/DutyConflictMonitor';
-import { AirmanProfileModal } from './components/AirmanProfileModal';
-import { AddEditAirmanModal } from './components/AddEditAirmanModal';
-import { PdfDutyImportModal } from './components/PdfDutyImportModal';
-import { SettingsModal } from './components/SettingsModal';
-import { AdminPasscodeModal } from './components/AdminPasscodeModal';
+// Code-splitting (speed): tab views and heavy modals are lazy-loaded — their code is
+// downloaded only when that tab is opened or that modal/page is shown, so the first
+// load of the app stays light. All of these are named exports, hence the .then() mapping.
+// Kept static on purpose: AppUpdateModal (also statically imported by the always-loaded
+// UserLoginGate, so lazy here would save nothing), FirebaseQuotaPopupModal and
+// ExportFeedbackPopup (small, always-mounted popups on the main screen).
 import { AppUpdateModal } from './components/AppUpdateModal';
-import { StandaloneBackupPage } from './components/StandaloneBackupPage';
 import { FirebaseQuotaPopupModal } from './components/FirebaseQuotaPopupModal';
 import { ExportFeedbackPopup } from './components/ExportFeedbackPopup';
+
+const NominalRoll = React.lazy(() => import('./components/NominalRoll').then((m) => ({ default: m.NominalRoll })));
+const FlightsMiniView = React.lazy(() => import('./components/FlightsMiniView').then((m) => ({ default: m.FlightsMiniView })));
+const LeaveRegisterView = React.lazy(() => import('./components/LeaveRegisterView').then((m) => ({ default: m.LeaveRegisterView })));
+const TdyRegisterView = React.lazy(() => import('./components/TdyRegisterView').then((m) => ({ default: m.TdyRegisterView })));
+const DeploymentRegisterView = React.lazy(() => import('./components/DeploymentRegisterView').then((m) => ({ default: m.DeploymentRegisterView })));
+const IdaCenterDutyView = React.lazy(() => import('./components/IdaCenterDutyView').then((m) => ({ default: m.IdaCenterDutyView })));
+const MonthlyDutyRegister = React.lazy(() => import('./components/MonthlyDutyRegister').then((m) => ({ default: m.MonthlyDutyRegister })));
+const DutyRosterPeriodView = React.lazy(() => import('./components/DutyRosterPeriodView').then((m) => ({ default: m.DutyRosterPeriodView })));
+const DutyRatioMatrixView = React.lazy(() => import('./components/DutyRatioMatrixViewV2').then((m) => ({ default: m.DutyRatioMatrixView })));
+const DutyAnalytics = React.lazy(() => import('./components/DutyAnalytics').then((m) => ({ default: m.DutyAnalytics })));
+const DutyConflictMonitor = React.lazy(() => import('./components/DutyConflictMonitor').then((m) => ({ default: m.DutyConflictMonitor })));
+const AirmanProfileModal = React.lazy(() => import('./components/AirmanProfileModal').then((m) => ({ default: m.AirmanProfileModal })));
+const AddEditAirmanModal = React.lazy(() => import('./components/AddEditAirmanModal').then((m) => ({ default: m.AddEditAirmanModal })));
+const PdfDutyImportModal = React.lazy(() => import('./components/PdfDutyImportModal').then((m) => ({ default: m.PdfDutyImportModal })));
+const SettingsModal = React.lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
+const AdminPasscodeModal = React.lazy(() => import('./components/AdminPasscodeModal').then((m) => ({ default: m.AdminPasscodeModal })));
+const StandaloneBackupPage = React.lazy(() => import('./components/StandaloneBackupPage').then((m) => ({ default: m.StandaloneBackupPage })));
+
+// Suspense fallbacks for lazy chunks (existing slate/emerald styling, Loader2 spinner)
+const LazyTabFallback: React.FC = () => (
+  <div className="min-h-[40vh] flex items-center justify-center gap-2 text-slate-500 dark:text-slate-400">
+    <Loader2 className="w-5 h-5 animate-spin text-emerald-600 dark:text-emerald-400" />
+    <span className="text-sm font-semibold">লোড হচ্ছে...</span>
+  </div>
+);
+
+const LazyModalFallback: React.FC = () => (
+  <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/40 backdrop-blur-[2px]">
+    <div className="flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-3 shadow-xl text-slate-600 dark:text-slate-300">
+      <Loader2 className="w-5 h-5 animate-spin text-emerald-600 dark:text-emerald-400" />
+      <span className="text-sm font-semibold">লোড হচ্ছে...</span>
+    </div>
+  </div>
+);
 
 import {
   checkForAppUpdate,
@@ -886,9 +910,11 @@ export default function App() {
   // Standalone Full-Page Views (Offline Local Backup & Restore Center)
   if (standaloneView === 'backup') {
     return (
-      <StandaloneBackupPage
-        onBack={() => setStandaloneView(null)}
-      />
+      <React.Suspense fallback={<LazyTabFallback />}>
+        <StandaloneBackupPage
+          onBack={() => setStandaloneView(null)}
+        />
+      </React.Suspense>
     );
   }
 
@@ -1256,7 +1282,9 @@ export default function App() {
             className="w-full relative"
           >
             <TabErrorBoundary tabKey={activeTab}>
-              {renderActiveTabContent(activeTab)}
+              <React.Suspense fallback={<LazyTabFallback />}>
+                {renderActiveTabContent(activeTab)}
+              </React.Suspense>
             </TabErrorBoundary>
           </motion.div>
         </main>
@@ -1278,6 +1306,7 @@ export default function App() {
 
       {/* Modals */}
       {selectedAirmanProfile && (
+        <React.Suspense fallback={<LazyModalFallback />}>
         <AirmanProfileModal
           airman={selectedAirmanProfile.airman}
           initialTab={selectedAirmanProfile.initialTab}
@@ -1294,9 +1323,11 @@ export default function App() {
           role={role}
           variant={activeTab === "biodata-register" ? "biodata" : "nominal"}
         />
+        </React.Suspense>
       )}
 
       {isAddEditOpen && (
+        <React.Suspense fallback={<LazyModalFallback />}>
         <AddEditAirmanModal
           key={airmanToEdit ? `edit-${airmanToEdit.id || airmanToEdit.bdNo}` : 'add-new'}
           variant={activeTab === 'biodata-register' ? 'biodata' : 'nominal'}
@@ -1309,10 +1340,12 @@ export default function App() {
             setAirmanToEdit(null);
           }}
         />
+        </React.Suspense>
       )}
 
       {/* AI PDF / Image Duty Data Import Modal */}
       {isPdfImportModalOpen && (
+        <React.Suspense fallback={<LazyModalFallback />}>
         <PdfDutyImportModal
           isOpen={isPdfImportModalOpen}
           onClose={() => setIsPdfImportModalOpen(false)}
@@ -1330,10 +1363,12 @@ export default function App() {
             setActiveTab(tab);
           }}
         />
+        </React.Suspense>
       )}
 
       {/* System Settings Modal (Theme, Passcode, Import History, Backup) */}
       {isAdminLoginModalOpen && (
+        <React.Suspense fallback={<LazyModalFallback />}>
         <AdminPasscodeModal
           isOpen={isAdminLoginModalOpen}
           airmen={airmen}
@@ -1350,9 +1385,11 @@ export default function App() {
           assignedRole={userSession?.assignedRole || 'USER'}
           bdNo={userSession?.bdNo}
         />
+        </React.Suspense>
       )}
 
       {isSettingsModalOpen && (
+        <React.Suspense fallback={<LazyModalFallback />}>
         <SettingsModal
           isOpen={isSettingsModalOpen}
           onClose={() => setIsSettingsModalOpen(false)}
@@ -1365,6 +1402,7 @@ export default function App() {
             window.dispatchEvent(new CustomEvent('baf_state_updated'));
           }}
         />
+        </React.Suspense>
       )}
 
       {/* Capacitor In-App Update Modal (Rendered ONLY in APK) */}
