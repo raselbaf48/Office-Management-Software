@@ -790,6 +790,10 @@ const effectiveMasterConfig = !isMasterPlaceholder
   ? MASTER_OWNER_CONFIG
   : firebaseConfigData;
 
+// Maps a Firestore (lite) instance back to its FirebaseApp so realtime
+// listeners (full Firestore SDK, loaded on demand) can be attached later.
+const firestoreAppByDb = new WeakMap<object, FirebaseApp>();
+
 let masterAppInstance: FirebaseApp | null = null;
 let masterDbInstance: FirestoreLite | null = null;
 let masterAuthInstance: Auth | null = null;
@@ -818,6 +822,9 @@ if (
       );
     }
     masterAuthInstance = getAuth(masterAppInstance);
+    if (masterDbInstance && masterAppInstance) {
+      firestoreAppByDb.set(masterDbInstance, masterAppInstance);
+    }
   } catch (err) {
     console.warn('[Firebase] Master instance initialization notice:', err);
   }
@@ -1424,6 +1431,7 @@ export function getOrInitFirestoreForConfig(fbConfig?: OfficeFirebaseConfig | nu
     } catch {
       targetDb = getFirestoreLite(targetApp, dbId !== '(default)' ? dbId : undefined);
     }
+    firestoreAppByDb.set(targetDb, targetApp);
     poolDbCache.set(cacheKey, targetDb);
     return targetDb;
   } catch (err) {
@@ -2945,6 +2953,171 @@ export async function fetchOfficeLoginHistory(officeCodeInput?: string): Promise
   } catch {}
 
   return merged;
+}
+
+export function subscribeOfficeLoginHistory(
+  officeCodeInput: string | undefined,
+  callback: (logs: any[]) => void
+): () => void {
+  const code = String(officeCodeInput || getActiveOfficeCode() || '155-UASU')
+    .toUpperCase()
+    .trim();
+  const safeCode = code.replace(/[^A-Z0-9_-]/g, '_');
+  const is155 = code === '155-UASU' || code === '155UASU' || code === '155-UASU-BAF';
+  const localKey = is155
+    ? 'baf_user_login_history'
+    : `baf_user_login_history__office_${safeCode}`;
+  const cloudDocId = is155
+    ? 'baf_user_login_history'
+    : `off_${safeCode}__baf_user_login_history`.slice(0, 120);
+  const masterId = getMasterUserId();
+
+  // Same merge rule as fetchOfficeLoginHistory: master/48456 excluded,
+  // key = id || bdNo_timestamp, sorted by timestamp descending.
+  const mergeLogs = (localLogs: any[], cloudLogs: any[]): any[] => {
+    const mergedMap = new Map<string, any>();
+    [...localLogs, ...cloudLogs].forEach((item) => {
+      if (!item) return;
+      const cleanBd = String(item.bdNo || '').replace(/^BD\/?/i, '').replace(/\D/g, '').trim();
+      if (cleanBd === '48456' || cleanBd === masterId) return;
+      const key = item.id || `${item.bdNo}_${item.timestamp}`;
+      if (!mergedMap.has(key)) {
+        mergedMap.set(key, item);
+      }
+    });
+    return Array.from(mergedMap.values()).sort(
+      (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+    );
+  };
+
+  let stopped = false;
+  let snapshotLive = false;
+  let unsubscribeSnapshot: (() => void) | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const startPolling = () => {
+    if (stopped || pollTimer) return;
+    pollTimer = setInterval(() => {
+      if (stopped) return;
+      if (isFirestoreQuotaExceeded()) {
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+        return;
+      }
+      fetchOfficeLoginHistory(code)
+        .then((logs) => {
+          if (!stopped) callback(logs);
+        })
+        .catch(() => {});
+    }, 60_000);
+  };
+
+  // 1) Instant local callback (0ms, no loading state needed)
+  try {
+    callback(getOfficeLoginHistoryLocal(code));
+  } catch {}
+  // 2) One-time local+cloud merged fetch
+  fetchOfficeLoginHistory(code)
+    .then((logs) => {
+      if (!stopped) callback(logs);
+    })
+    .catch(() => {});
+
+  // 3) Realtime snapshot. The app uses firestore/lite everywhere (no
+  // onSnapshot there), so the full Firestore SDK is loaded on demand and
+  // attached to the same FirebaseApp. Any failure falls back to polling.
+  const targetDb = resolveDbForOfficeCode(code);
+  if (targetDb && !isFirestoreQuotaExceeded()) {
+    const targetApp = firestoreAppByDb.get(targetDb as any);
+    let targetDbId: string | undefined;
+    if (targetDb === masterDbInstance) {
+      targetDbId = (effectiveMasterConfig as any)?.firestoreDatabaseId;
+    } else if (!is155) {
+      const matched = getRegisteredOfficesLocal().find(
+        (o) =>
+          String(o.officeCode || o.firebaseConfig?.officeCode || '')
+            .toUpperCase()
+            .trim() === code
+      );
+      targetDbId = matched?.firebaseConfig?.firestoreDatabaseId;
+    }
+    if (targetApp) {
+      import('firebase/firestore')
+        .then((full) => {
+          if (stopped) return;
+          try {
+            const fullDb =
+              targetDbId && targetDbId !== '(default)'
+                ? full.getFirestore(targetApp, targetDbId)
+                : full.getFirestore(targetApp);
+            const ref = full.doc(fullDb, 'app_settings', cloudDocId);
+            unsubscribeSnapshot = full.onSnapshot(
+              ref,
+              (snap) => {
+                if (stopped) return;
+                snapshotLive = true;
+                let cloudLogs: any[] = [];
+                try {
+                  if (snap.exists()) {
+                    const d = snap.data() as any;
+                    if (Array.isArray(d?.value)) {
+                      cloudLogs = d.value;
+                    } else if (typeof d?.value === 'string') {
+                      const parsed = JSON.parse(d.value);
+                      if (Array.isArray(parsed)) cloudLogs = parsed;
+                    }
+                  }
+                } catch {}
+                const merged = mergeLogs(getOfficeLoginHistoryLocal(code), cloudLogs);
+                try {
+                  setRawLocalStorageItem(localKey, JSON.stringify(merged));
+                } catch {}
+                callback(merged);
+              },
+              () => {
+                startPolling();
+              }
+            );
+          } catch {
+            startPolling();
+          }
+        })
+        .catch(() => startPolling());
+      // Safety net: if no snapshot event arrives shortly (e.g. the lite
+      // instance cannot serve realtime listeners), poll instead.
+      safetyTimer = setTimeout(() => {
+        if (!stopped && !snapshotLive) startPolling();
+      }, 15_000);
+    } else {
+      startPolling();
+    }
+  } else if (targetDb) {
+    // Quota exceeded: no snapshot and no polling (fetch above already
+    // degrades to local-only inside fetchOfficeLoginHistory).
+  } else {
+    startPolling();
+  }
+
+  return () => {
+    stopped = true;
+    if (unsubscribeSnapshot) {
+      try {
+        unsubscribeSnapshot();
+      } catch {}
+      unsubscribeSnapshot = null;
+    }
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    if (safetyTimer) {
+      clearTimeout(safetyTimer);
+      safetyTimer = null;
+    }
+  };
 }
 
 export async function clearOfficeLoginHistoryByCode(officeCodeInput?: string): Promise<void> {

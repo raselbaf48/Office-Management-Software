@@ -48,6 +48,7 @@ import {
   BarChart3,
   User,
   Award,
+  Menu,
 } from 'lucide-react';
 import { Logo155UASU } from './Logo155UASU';
 import {
@@ -87,6 +88,7 @@ import {
   removeRegisteredOffice,
   getOfficeLoginHistoryLocal,
   fetchOfficeLoginHistory,
+  subscribeOfficeLoginHistory,
   clearOfficeLoginHistoryByCode,
   syncBrowserTabIdentity,
   firebaseConfig,
@@ -179,6 +181,7 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
     getRegisteredOfficesLocal()
   );
 
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<'offices' | 'approvals' | 'cloud_pool' | 'cloud_quota' | 'maintenance' | 'settings'>(() => {
     const initialReqs = getPendingOfficeRequestsLocal();
     return initialReqs.some((r) => r.status === 'PENDING') ? 'approvals' : 'offices';
@@ -308,6 +311,25 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
     }, 5000);
     return () => clearTimeout(timer);
   }, [masterSettingsSuccess]);
+
+  // Realtime Login History: while the per-office history modal is open,
+  // subscribe so new logins appear automatically (with timestamps).
+  useEffect(() => {
+    if (!historyOffice) return;
+    const code = String(
+      historyOffice.officeCode ||
+        historyOffice.firebaseConfig?.officeCode ||
+        historyOffice.projectId
+    )
+      .toUpperCase()
+      .trim();
+    const unsubscribe = subscribeOfficeLoginHistory(code, (logs) => {
+      setOfficeHistoryLogs(logs);
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [historyOffice]);
 
   const loadMasterData = async (showRefreshAnimation: boolean = false) => {
     // 1. Immediately hydrate from local cache (0ms)
@@ -1350,7 +1372,13 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-2 sm:p-4 overflow-y-auto">
+    <div
+      className={
+        isOwnerAuthenticated
+          ? 'fixed inset-0 z-50 overflow-hidden bg-slate-50 dark:bg-slate-900'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-2 sm:p-4 overflow-y-auto'
+      }
+    >
       {!isOwnerAuthenticated ? (
         /* APP OWNER MASTER LOGIN MODAL — MATCHES NORMAL LOGIN PORTAL (UserLoginGate.tsx) */
         <div className="w-full max-w-[340px] sm:max-w-[360px] bg-white/95 dark:bg-[#0d1526]/95 backdrop-blur-xl border border-slate-200 dark:border-slate-800/90 rounded-2xl p-5 sm:p-7 shadow-2xl space-y-4 sm:space-y-5 text-slate-900 dark:text-white text-center relative animate-fadeIn">
@@ -1508,12 +1536,67 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
         </div>
       ) : (
         /* PROFESSIONAL APP-STYLE MASTER CONTROL CENTER (2-COLUMN SIDEBAR + WORKSPACE LAYOUT) */
-        <div className="w-full max-w-6xl h-[90vh] max-h-[860px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden text-slate-900 dark:text-white flex flex-col md:flex-row relative">
+        <div className="w-full h-full bg-slate-50 dark:bg-slate-900 overflow-hidden text-slate-900 dark:text-white flex flex-col relative">
+          {/* Mobile Top Bar (matches main app TopHeader pattern) */}
+          <div className="lg:hidden flex items-center justify-between gap-2 px-4 py-3 bg-[#e4f3eb] dark:bg-[#052818] border-b border-[#cde7d8] dark:border-[#0d4f31] shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileSidebarOpen(true)}
+                className="p-2 rounded-xl text-slate-700 dark:text-emerald-100 hover:bg-white/70 dark:hover:bg-slate-800 cursor-pointer"
+                title="Open Menu"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <img
+                src="/155-uasu-baf-logo.png"
+                alt="Master Control Emblem"
+                className="w-8 h-8 object-contain shrink-0"
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).style.display = 'none';
+                }}
+              />
+              <h1 className="text-sm font-black tracking-tight text-slate-900 dark:text-white truncate">
+                Master Control Center
+              </h1>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => loadMasterData(true)}
+                className="p-2 rounded-lg bg-white/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                title="Sync Now"
+              >
+                <RefreshCw className={`w-4 h-4 ${isSyncingBackground ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 rounded-lg bg-white/80 dark:bg-slate-800 text-slate-500"
+                title="Close Master Control Center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* App Shell Row: Sidebar + Workspace */}
+          <div className="flex-1 flex min-h-0 relative">
+          {mobileSidebarOpen && (
+            <div
+              className="fixed inset-0 z-30 bg-slate-950/60 lg:hidden"
+              onClick={() => setMobileSidebarOpen(false)}
+            />
+          )}
           {/* LEFT COMMAND SIDEBAR (Matches App Sidebar.tsx Aesthetic) */}
-          <aside className="w-full md:w-64 bg-white dark:bg-slate-950 border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between shrink-0">
+          <aside
+            className={`fixed inset-y-0 left-0 z-40 w-[260px] max-w-[85vw] bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 flex flex-col shrink-0 overflow-y-auto transform transition-transform duration-300 lg:static lg:z-auto lg:translate-x-0 ${
+              mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
+            }`}
+          >
             <div>
               {/* Brand Header */}
-              <div className="p-4 md:p-5 border-b border-slate-200 dark:border-slate-800/80 flex items-center justify-between md:block">
+              <div className="px-4 py-4 bg-[#e4f3eb] dark:bg-[#052818] border-b border-[#cde7d8] dark:border-[#0d4f31] flex items-center gap-3">
                 <div className="flex items-center gap-3">
                   <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-500/30 flex items-center justify-center shrink-0 shadow-sm">
                     <img
@@ -1526,47 +1609,41 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
                     />
                   </div>
                   <div className="min-w-0">
-                    <span className="inline-block px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[9px] font-black uppercase tracking-widest border border-emerald-500/30">
-                      APP OWNER PORTAL
-                    </span>
-                    <h1 className="text-sm font-black tracking-tight text-slate-900 dark:text-white truncate mt-0.5">
-                      {currentMasterCreds.masterName || 'Master Control'}
+                    <h1 className="text-sm font-black tracking-tight text-slate-900 dark:text-white truncate">
+                      Master Control Center
                     </h1>
+                    <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 truncate">
+                      {currentMasterCreds.masterRank || 'MWO'} {currentMasterCreds.masterName || 'Master Owner'}
+                    </p>
                     <p className="text-[11px] font-mono font-bold text-slate-500 dark:text-slate-400 truncate">
-                      {currentMasterCreds.masterRank || 'MWO'} • ID: {currentMasterCreds.masterUserId}
+                      ID: {currentMasterCreds.masterUserId}
                     </p>
                   </div>
                 </div>
 
-                {/* Mobile quick actions */}
-                <div className="flex items-center gap-1.5 md:hidden">
-                  <button
-                    type="button"
-                    onClick={() => loadMasterData(true)}
-                    className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-                    title="Sync Now"
-                  >
-                    <RefreshCw className={`w-4 h-4 ${isSyncingBackground ? 'animate-spin' : ''}`} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
+                {/* Mobile: close drawer */}
+                <button
+                  type="button"
+                  onClick={() => setMobileSidebarOpen(false)}
+                  className="ml-auto p-2 rounded-lg bg-white/70 dark:bg-slate-800 text-slate-500 shrink-0 lg:hidden"
+                  title="Close Menu"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
               {/* Navigation Menu */}
-              <div className="p-3 space-y-1.5 flex md:flex-col overflow-x-auto md:overflow-visible">
-                <p className="hidden md:block px-3 py-1 text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">
+              <div className="p-3 space-y-1.5 flex flex-col overflow-y-auto">
+                <p className="px-3 py-1 text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">
                   Command Navigation
                 </p>
 
                 <button
                   type="button"
-                  onClick={() => setActiveTab('offices')}
+                  onClick={() => {
+                    setActiveTab('offices');
+                    setMobileSidebarOpen(false);
+                  }}
                   className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     activeTab === 'offices'
                       ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
@@ -1590,7 +1667,10 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setActiveTab('approvals')}
+                  onClick={() => {
+                    setActiveTab('approvals');
+                    setMobileSidebarOpen(false);
+                  }}
                   className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     activeTab === 'approvals'
                       ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
@@ -1618,6 +1698,7 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
                   type="button"
                   onClick={() => {
                     setActiveTab('cloud_pool');
+                    setMobileSidebarOpen(false);
                     setPoolFormError('');
                     setPoolFormSuccess('');
                   }}
@@ -1644,7 +1725,10 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setActiveTab('cloud_quota')}
+                  onClick={() => {
+                    setActiveTab('cloud_quota');
+                    setMobileSidebarOpen(false);
+                  }}
                   className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     activeTab === 'cloud_quota'
                       ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
@@ -1672,7 +1756,10 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setActiveTab('maintenance')}
+                  onClick={() => {
+                    setActiveTab('maintenance');
+                    setMobileSidebarOpen(false);
+                  }}
                   className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     activeTab === 'maintenance'
                       ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
@@ -1700,6 +1787,7 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
                   type="button"
                   onClick={() => {
                     setActiveTab('settings');
+                    setMobileSidebarOpen(false);
                     setMasterSettingsError('');
                     setMasterSettingsSuccess('');
                   }}
@@ -1719,7 +1807,7 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
             </div>
 
             {/* Sidebar Bottom Footer */}
-            <div className="hidden md:flex flex-col gap-3 p-4 border-t border-slate-200 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-900/40">
+            <div className="mt-auto flex flex-col gap-3 p-4 border-t border-slate-200 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-900/40">
               <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1">
                 <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                   <span>System Status</span>
@@ -1736,6 +1824,24 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
 
               <button
                 type="button"
+                onClick={() => loadMasterData(true)}
+                className="w-full py-2.5 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm"
+              >
+                <RefreshCw className={`w-4 h-4 ${isSyncingBackground ? 'animate-spin' : ''}`} />
+                <span>Sync Now</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full py-2.5 px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+                <span>Exit Control Center</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleMasterLogout}
                 className="w-full py-2.5 px-3.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-600 dark:text-rose-400 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
@@ -1748,7 +1854,7 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
           {/* RIGHT MAIN WORKSPACE */}
           <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-slate-50 dark:bg-slate-900">
             {/* Top Workspace Header (Matches App TopHeader.tsx Aesthetic) */}
-            <header className="px-6 py-4 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <header className="sticky top-0 z-20 px-6 py-4 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div>
                 <div className="flex items-center gap-2">
                   <h2 className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-white">
@@ -3419,6 +3525,7 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
               )}
             </div>
           </div>
+          </div>
 
           {/* CONFIRMATION POPUP MODAL FOR APPROVE / REJECT / DISABLE / REMOVE */}
           {confirmAction && (
@@ -3634,6 +3741,13 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2">
+                    <span
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-[11px] font-black uppercase tracking-wider"
+                      title="Login history is auto-syncing in realtime"
+                    >
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                      Live
+                    </span>
                     <button
                       type="button"
                       onClick={handleRefreshOfficeHistory}
@@ -3726,8 +3840,18 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
                               className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
                             >
                               <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                                {log.loginAt
-                                  ? new Date(log.loginAt).toLocaleString()
+                                {log.timestamp || log.loginAt
+                                  ? new Date(log.timestamp || log.loginAt).toLocaleString(
+                                      'en-GB',
+                                      {
+                                        day: '2-digit',
+                                        month: 'short',
+                                        year: 'numeric',
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                        hour12: true,
+                                      }
+                                    )
                                   : 'Unknown'}
                               </td>
                               <td className="py-2.5 px-3 font-mono font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
