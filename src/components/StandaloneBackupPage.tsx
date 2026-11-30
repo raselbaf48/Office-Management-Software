@@ -374,18 +374,50 @@ export const StandaloneBackupPage: React.FC<StandaloneBackupPageProps> = ({ onBa
         refreshCloudStatusAndLogs();
         return;
       }
+      if (!probe.ok) {
+        setSyncActionMessage('Download Failed!');
+        setErrorMessage(
+          `Firebase Cloud-এর সাথে সংযোগ পাওয়া যায়নি (${probe.errorMsg || 'Network / Timeout error'})। অনুগ্রহ করে ইন্টারনেট সংযোগ চেক করে আবার চেষ্টা করুন।`
+        );
+        refreshCloudStatusAndLogs();
+        return;
+      }
 
-      setSyncProgress(50);
-      await localDb.syncFromFirebase({ isLoginSync: false, isQuotaRecovery: true });
+      setSyncProgress(45);
+      const pullOk = await localDb.syncFromFirebase({
+        isLoginSync: false,
+        forceFullPull: true,
+      });
+
+      if (!pullOk || isFirestoreQuotaExceeded()) {
+        const latestLog = getSyncLogs()[0];
+        if (isFirestoreQuotaExceeded()) {
+          setSyncActionMessage('Firebase Quota Exceeded');
+          setErrorMessage(
+            'Firebase Quota শেষ থাকার কারণে ডাউনলোড সম্পন্ন করা যায়নি। Local Cloud সক্রিয় আছে।'
+          );
+        } else {
+          setSyncActionMessage('Download Failed!');
+          setErrorMessage(
+            `Firebase Cloud Pull ব্যর্থ হয়েছে: ${latestLog?.message || 'নেটওয়ার্ক বা টাইমআউট সমস্যা হয়েছে। আবার চেষ্টা করুন।'}`
+          );
+        }
+        refreshCloudStatusAndLogs();
+        return;
+      }
 
       setSyncProgress(100);
       setSyncActionMessage('Download Completed!');
-      window.dispatchEvent(new CustomEvent('baf_state_updated'));
-      setSuccessMessage('Firebase Cloud থেকে সর্বশেষ ডাটা সফলভাবে রিলোড হয়েছে!');
+      window.dispatchEvent(new CustomEvent('baf_db_updated', { detail: { source: 'firebase' } }));
+      window.dispatchEvent(new CustomEvent('baf_state_updated', { detail: { source: 'firebase' } }));
+      window.dispatchEvent(new CustomEvent('baf_duty_distribution_updated', { detail: { source: 'firebase' } }));
+      const totalAirmen = localDb.getAirmen().length;
+      setSuccessMessage(`Firebase Cloud থেকে সর্বশেষ ডাটা (${totalAirmen} জন সদস্য) সফলভাবে ডাউনলোড হয়েছে!`);
       refreshCloudStatusAndLogs();
     } catch (err: any) {
       setSyncActionMessage('Download Failed!');
       setErrorMessage('Firebase Cloud Pull ব্যর্থ হয়েছে: ' + (err?.message || 'Unknown error'));
+      refreshCloudStatusAndLogs();
     } finally {
       setTimeout(() => {
         setCloudActionStatus('');

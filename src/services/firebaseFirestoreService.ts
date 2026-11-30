@@ -63,6 +63,7 @@ export interface PendingAssignmentDelta {
 
 export interface PendingDeltaQueue {
   airmen: Record<string, string>; // key -> updatedAt
+  deletedAirmen?: Record<string, string>; // bdDigits or docId -> deletedAt
   assignments: Record<string, PendingAssignmentDelta>; // docId -> delta
   history: Record<string, string>; // id -> updatedAt
   users: Record<string, string>; // id -> updatedAt
@@ -222,6 +223,7 @@ export function getUserProfileDocId(u: any): string {
 function emptyQueue(): PendingDeltaQueue {
   return {
     airmen: {},
+    deletedAirmen: {},
     assignments: {},
     history: {},
     users: {},
@@ -241,6 +243,7 @@ export function getPendingDeltaQueue(): PendingDeltaQueue {
     const p = JSON.parse(raw);
     return {
       airmen: p?.airmen || {},
+      deletedAirmen: p?.deletedAirmen || {},
       assignments: p?.assignments || {},
       history: p?.history || {},
       users: p?.users || {},
@@ -270,6 +273,7 @@ export function getPendingDeltaCount(q?: PendingDeltaQueue): number {
   const queue = q || getPendingDeltaQueue();
   return (
     Object.keys(queue.airmen).length +
+    Object.keys(queue.deletedAirmen || {}).length +
     Object.keys(queue.assignments).length +
     Object.keys(queue.history).length +
     Object.keys(queue.users).length +
@@ -283,6 +287,7 @@ export function hasPendingDeltas(): boolean {
 
 export function recordPendingDeltas(params: {
   airmen?: any[];
+  deletedAirmen?: any[];
   assignments?: any[];
   deletedAssignments?: any[];
   history?: any[];
@@ -292,11 +297,23 @@ export function recordPendingDeltas(params: {
   canteenMemberIds?: string[];
 }) {
   const q = getPendingDeltaQueue();
+  if (!q.deletedAirmen) q.deletedAirmen = {};
   const now = new Date().toISOString();
 
   (params.airmen || []).forEach((a) => {
     const id = getAirmanDocId(a);
     q.airmen[id] = a?.updatedAt || now;
+    const cleanBd = String(a?.bdNo || a?.id || '').replace(/\D/g, '').trim();
+    if (cleanBd) delete q.deletedAirmen![cleanBd];
+    delete q.deletedAirmen![id];
+  });
+
+  (params.deletedAirmen || []).forEach((a) => {
+    const id = getAirmanDocId(a);
+    const cleanBd = String(a?.bdNo || a?.id || '').replace(/\D/g, '').trim();
+    const delKey = cleanBd || id;
+    if (delKey) q.deletedAirmen![delKey] = now;
+    delete q.airmen[id];
   });
 
   (params.assignments || []).forEach((a) => {
@@ -345,6 +362,7 @@ export function recordPendingDeltas(params: {
 
 export function clearPendingDeltas(partial?: {
   airmenIds?: string[];
+  deletedAirmenIds?: string[];
   assignmentDocIds?: string[];
   historyIds?: string[];
   userIds?: string[];
@@ -359,6 +377,9 @@ export function clearPendingDeltas(partial?: {
   }
   const q = getPendingDeltaQueue();
   (partial.airmenIds || []).forEach((id) => delete q.airmen[id]);
+  if (q.deletedAirmen) {
+    (partial.deletedAirmenIds || []).forEach((id) => delete q.deletedAirmen![id]);
+  }
   (partial.assignmentDocIds || []).forEach((id) => delete q.assignments[id]);
   (partial.historyIds || []).forEach((id) => delete q.history[id]);
   (partial.userIds || []).forEach((id) => delete q.users[id]);
@@ -434,6 +455,25 @@ function withFirestoreTimeout<T>(promise: Promise<T>, ms: number, label: string)
   return Promise.race([promise, timeoutPromise]).finally(() => {
     if (timer !== undefined) clearTimeout(timer);
   });
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  const worker = async () => {
+    while (nextIdx < items.length) {
+      const i = nextIdx++;
+      results[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: limit }, () => worker()));
+  return results;
 }
 
 function isPermissionDeniedError(err: unknown): boolean {
@@ -871,7 +911,7 @@ export async function fetchSyncManifestFromFirebase(force: boolean = false): Pro
       });
       const snap = await withFirestoreTimeout(
         getDoc(doc(dbLite, 'system_meta', manifestDocId)),
-        6000,
+        10000,
         'get:sync_manifest'
       );
       lastManifestFetchAt = Date.now();
@@ -889,7 +929,7 @@ export async function fetchSyncManifestFromFirebase(force: boolean = false): Pro
       // REST fallback for sync_manifest if SDK read timed out
       if (typeof fetch === 'function') {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5000);
+        const timer = setTimeout(() => controller.abort(), 8000);
         try {
           const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
             firebaseConfig.projectId
@@ -898,6 +938,11 @@ export async function fetchSyncManifestFromFirebase(force: boolean = false): Pro
           )}/documents/system_meta/${encodeURIComponent(manifestDocId)}?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
           const headers = await getOptionalAuthHeaders();
           const res = await fetch(url, { method: 'GET', headers, signal: controller.signal });
+          if (res.status === 404) {
+            lastManifestFetchAt = Date.now();
+            cachedManifestResult = null;
+            return null;
+          }
           if (res.ok) {
             const docJson = await res.json();
             if (docJson?.fields) {
@@ -916,7 +961,7 @@ export async function fetchSyncManifestFromFirebase(force: boolean = false): Pro
           clearTimeout(timer);
         }
       }
-      return cachedManifestResult;
+      return force ? null : cachedManifestResult;
     }
   })().finally(() => {
     inFlightManifestPromise = null;
@@ -980,15 +1025,19 @@ export async function publishSyncManifest(
       .split('|h=')[0]
       .split('|m=')[0]
       .slice(0, 75) || 'delta_sync';
-  const cleanMonths = Array.from(
+  const uniqueMonths = Array.from(
     new Set(
       (extraMeta?.changedMonths || [])
         .map((m) => String(m || '').trim())
         .filter((m) => /^\d{4}-\d{2}$/.test(m))
     )
-  ).slice(0, 4);
+  );
   const hashSuffix = effectiveHash ? `|h=${effectiveHash}` : '';
-  const monthSuffix = cleanMonths.length > 0 ? `|m=${cleanMonths.join(',')}` : '';
+  // Encode up to 6 changed months; if >6 changed, omit |m= so incremental pull fetches all active months cleanly
+  const monthSuffix =
+    uniqueMonths.length > 0 && uniqueMonths.length <= 6
+      ? `|m=${uniqueMonths.join(',')}`
+      : '';
   const encodedReason = clampStr(`${baseReason}${hashSuffix}${monthSuffix}`, 200) || 'delta_sync';
 
   const coreManifest: SyncManifest = {
@@ -1645,7 +1694,11 @@ export async function executeFullMigrationToFirebase(dbData?: any): Promise<Fire
           baseKey === 'baf_database_v2' ||
           baseKey === PENDING_DELTA_QUEUE_KEY ||
           baseKey === 'custom_office_config' ||
-          baseKey === 'baf_custom_office_firebase_config_v1'
+          baseKey === 'baf_custom_office_firebase_config_v1' ||
+          baseKey === 'baf_firebase_quota_telemetry_v1' ||
+          baseKey === 'baf_theme_pref_manual_v1' ||
+          baseKey === 'baf_custom_office_config' ||
+          baseKey === 'baf_155_firebase_override_v1'
         ) {
           continue;
         }
@@ -1715,65 +1768,90 @@ export function scopeAppSettingDocId(settingKey: string): string {
   return `${prefix}${cleanBase}`.slice(0, 120);
 }
 
-export async function fetchSingleAppSettingDoc(settingKey: string, timeoutMs = 8000): Promise<any | null> {
-  if (!isFirebaseConfigured || !dbLite || isFirestoreQuotaExceeded()) return null;
+export async function fetchSingleAppSettingDoc(settingKey: string, timeoutMs = 12000): Promise<any | null> {
+  if (!isFirebaseConfigured || !dbLite) {
+    throw new Error(`Firebase not configured while reading app_settings/${settingKey}`);
+  }
+  if (isFirestoreQuotaExceeded()) {
+    throw new Error('Firebase daily quota exceeded');
+  }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new Error(`Device offline while reading app_settings/${settingKey}`);
   }
   const scopedDocId = scopeAppSettingDocId(settingKey);
-  try {
-    recordFirestoreQuotaUsage({
-      type: 'READ',
-      count: 1,
-      reason: `Fetch Bundle / Setting (${settingKey})`,
-      collection: 'app_settings',
-    });
-    const snap = await withFirestoreTimeout(
-      getDoc(doc(dbLite, 'app_settings', scopedDocId)),
-      timeoutMs,
-      `get:app_settings/${scopedDocId}`
-    );
-    return snap.exists() ? snap.data() : null;
-  } catch (err: any) {
-    if (isQuotaExceededError(err)) {
-      setFirestoreQuotaExceeded(true, err?.message);
+
+  const attemptOnce = async (isRetry: boolean): Promise<any | null> => {
+    try {
+      if (!isRetry) {
+        recordFirestoreQuotaUsage({
+          type: 'READ',
+          count: 1,
+          reason: `Fetch Bundle / Setting (${settingKey})`,
+          collection: 'app_settings',
+        });
+      }
+      const snap = await withFirestoreTimeout(
+        getDoc(doc(dbLite!, 'app_settings', scopedDocId)),
+        timeoutMs,
+        `get:app_settings/${scopedDocId}`
+      );
+      return snap.exists() ? snap.data() : null;
+    } catch (err: any) {
+      if (isQuotaExceededError(err)) {
+        setFirestoreQuotaExceeded(true, err?.message);
+        throw err;
+      }
+      if (isPermissionDeniedError(err)) {
+        handleFirestoreError(err, OperationType.GET, `app_settings/${scopedDocId}`);
+      }
+      if (typeof fetch === 'function') {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+            firebaseConfig.projectId
+          )}/databases/${encodeURIComponent(
+            firebaseConfig.firestoreDatabaseId || '(default)'
+          )}/documents/app_settings/${encodeURIComponent(scopedDocId)}?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+          const headers = await getOptionalAuthHeaders();
+          const res = await fetch(url, { method: 'GET', headers, signal: controller.signal });
+          if (res.status === 404) return null;
+          if (res.ok) {
+            const docJson = await res.json();
+            if (docJson?.fields) {
+              return decodeFirestoreRestFields(docJson.fields);
+            }
+            return null;
+          }
+          const errText = await res.text().catch(() => `HTTP ${res.status}`);
+          if (res.status === 429 || isQuotaExceededError(errText)) {
+            setFirestoreQuotaExceeded(true, errText);
+            throw new Error(errText);
+          }
+          if (res.status === 403 || isPermissionDeniedError(errText)) {
+            handleFirestoreError(new Error('Missing or insufficient permissions'), OperationType.GET, `app_settings/${scopedDocId}`);
+          }
+          throw new Error(`REST HTTP ${res.status} reading app_settings/${scopedDocId}: ${errText.slice(0, 120)}`);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
       throw err;
     }
-    if (isPermissionDeniedError(err)) {
-      handleFirestoreError(err, OperationType.GET, `app_settings/${scopedDocId}`);
+  };
+
+  try {
+    return await attemptOnce(false);
+  } catch (firstErr: any) {
+    if (
+      isQuotaExceededError(firstErr) ||
+      isPermissionDeniedError(firstErr) ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false)
+    ) {
+      throw firstErr;
     }
-    if (typeof fetch === 'function') {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-          firebaseConfig.projectId
-        )}/databases/${encodeURIComponent(
-          firebaseConfig.firestoreDatabaseId || '(default)'
-        )}/documents/app_settings/${encodeURIComponent(scopedDocId)}?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
-        const headers = await getOptionalAuthHeaders();
-        const res = await fetch(url, { method: 'GET', headers, signal: controller.signal });
-        if (res.status === 404) return null;
-        if (res.ok) {
-          const docJson = await res.json();
-          if (docJson?.fields) {
-            return decodeFirestoreRestFields(docJson.fields);
-          }
-          return null;
-        }
-        const errText = await res.text().catch(() => `HTTP ${res.status}`);
-        if (res.status === 429 || isQuotaExceededError(errText)) {
-          setFirestoreQuotaExceeded(true, errText);
-          throw new Error(errText);
-        }
-        if (res.status === 403 || isPermissionDeniedError(errText)) {
-          handleFirestoreError(new Error('Missing or insufficient permissions'), OperationType.GET, `app_settings/${scopedDocId}`);
-        }
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-    throw err;
+    await new Promise((r) => setTimeout(r, 350));
+    return await attemptOnce(true);
   }
 }
 
@@ -1818,7 +1896,7 @@ function extractItemsArrayFromBundleDoc(docData: any): any[] {
 
 export async function fetchBundleIndexFromFirebase(): Promise<BundleIndex | null> {
   syncBundleCachesPrefix();
-  const docData = await fetchSingleAppSettingDoc(BUNDLE_INDEX_KEY, 6000);
+  const docData = await fetchSingleAppSettingDoc(BUNDLE_INDEX_KEY, 12000);
   if (!docData) return null;
   const val = parseBundleObjectValue(docData.value);
   if (!val || typeof val !== 'object' || !Array.isArray(val.months)) return null;
@@ -1891,14 +1969,8 @@ export async function fetchSpecificBundlesFromFirebase(opts: {
 }> {
   syncBundleCachesPrefix();
   const index = opts.index !== undefined ? opts.index : await fetchBundleIndexFromFirebase();
-  const airmenPromise = opts.airmen ? fetchSingleAppSettingDoc(BUNDLE_AIRMEN_KEY, 8000) : Promise.resolve(null);
-  const usersPromise = opts.users ? fetchSingleAppSettingDoc(BUNDLE_USERS_KEY, 8000) : Promise.resolve(null);
-  const historyPromise = opts.history ? fetchSingleAppSettingDoc(BUNDLE_HISTORY_KEY, 8000) : Promise.resolve(null);
-  const settingsBundlePromise = opts.settings ? fetchSingleAppSettingDoc(BUNDLE_SETTINGS_KEY, 8000) : Promise.resolve(null);
 
   const overflowKeys = opts.settings && index?.overflowSettingKeys ? index.overflowSettingKeys : [];
-  const overflowPromises = overflowKeys.map((k) => fetchSingleAppSettingDoc(k, 8000));
-
   const targetMonths = Array.from(new Set((opts.months || []).filter((m) => /^\d{4}-\d{2}$/.test(m))));
   const monthChunkKeys: string[] = [];
   targetMonths.forEach((ym) => {
@@ -1909,16 +1981,44 @@ export async function fetchSpecificBundlesFromFirebase(opts: {
       monthChunkKeys.push(getMonthBundleKey(ym, 1));
     }
   });
-  const monthPromises = monthChunkKeys.map((ck) => fetchSingleAppSettingDoc(ck, 10000));
 
-  const [airmenDoc, usersDoc, historyDoc, settingsBundleDoc, overflowDocs, monthDocs] = await Promise.all([
-    airmenPromise,
-    usersPromise,
-    historyPromise,
-    settingsBundlePromise,
-    Promise.all(overflowPromises),
-    Promise.all(monthPromises),
+  // Fetch core bundles in parallel (at most 4 requests) with generous mobile-friendly 15s timeouts
+  const [airmenDoc, usersDoc, historyDoc, settingsBundleDoc] = await Promise.all([
+    opts.airmen ? fetchSingleAppSettingDoc(BUNDLE_AIRMEN_KEY, 15000) : Promise.resolve(null),
+    opts.users ? fetchSingleAppSettingDoc(BUNDLE_USERS_KEY, 15000) : Promise.resolve(null),
+    opts.history ? fetchSingleAppSettingDoc(BUNDLE_HISTORY_KEY, 15000) : Promise.resolve(null),
+    opts.settings ? fetchSingleAppSettingDoc(BUNDLE_SETTINGS_KEY, 15000) : Promise.resolve(null),
   ]);
+
+  // Fetch overflow settings and month chunks with bounded concurrency (max 4 concurrent requests)
+  // and one sequential retry pass on transient chunk errors so slow mobile connections never fail partially
+  const fetchChunksResilient = async (keys: string[]): Promise<any[]> => {
+    if (keys.length === 0) return [];
+    const settled = await mapWithConcurrency(keys, 4, async (k) => {
+      try {
+        return { ok: true as const, doc: await fetchSingleAppSettingDoc(k, 15000), key: k };
+      } catch (err) {
+        return { ok: false as const, err, key: k };
+      }
+    });
+    const docs: any[] = [];
+    for (const r of settled) {
+      if (r.ok) {
+        docs.push(r.doc);
+      } else {
+        if (isQuotaExceededError(r.err) || isPermissionDeniedError(r.err)) {
+          throw r.err;
+        }
+        // Sequential retry once before failing
+        const retriedDoc = await fetchSingleAppSettingDoc(r.key, 15000);
+        docs.push(retriedDoc);
+      }
+    }
+    return docs;
+  };
+
+  const overflowDocs = await fetchChunksResilient(overflowKeys);
+  const monthDocs = await fetchChunksResilient(monthChunkKeys);
 
   const airmen = extractItemsArrayFromBundleDoc(airmenDoc);
   const users = extractItemsArrayFromBundleDoc(usersDoc);
@@ -2031,10 +2131,8 @@ export async function fetchAllCollectionsViaBundles(): Promise<{
   if (!index.rawIntegrityVerifiedV4 && !isFirestoreQuotaExceeded()) {
     const missingCandidates = getRollingDiscoveryMonthWindow(18, 3).filter((ym) => !knownMonthsSet.has(ym));
     if (missingCandidates.length > 0) {
-      const probedDocs = await Promise.all(
-        missingCandidates.map((ym) =>
-          fetchSingleAppSettingDoc(getMonthBundleKey(ym, 1), 5000).catch(() => null)
-        )
+      const probedDocs = await mapWithConcurrency(missingCandidates, 4, (ym) =>
+        fetchSingleAppSettingDoc(getMonthBundleKey(ym, 1), 8000).catch(() => null)
       );
       probedDocs.forEach((mDoc, i) => {
         if (!mDoc) return;

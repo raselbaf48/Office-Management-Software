@@ -355,6 +355,7 @@ export interface DutyRatioVersion {
   title: string;
   matrix: DutyRatioTable[];
   createdAt: string;
+  updatedAt?: string;
   notes?: string;
 }
 
@@ -815,6 +816,19 @@ function persistActiveTodayMatrixToStorage(
 
   if (typeof fetch !== 'undefined' && isDefault155UasuOffice()) {
     const nowIso = new Date().toISOString();
+    let effectiveHistory: DutyRatioVersion[] | undefined = historyToSync;
+    if (!effectiveHistory || !Array.isArray(effectiveHistory)) {
+      try {
+        const rawHist = localStorage.getItem(getRatioHistoryStorageKey());
+        if (rawHist) {
+          const parsedHist = JSON.parse(rawHist);
+          if (Array.isArray(parsedHist) && parsedHist.length > 0) {
+            effectiveHistory = parsedHist;
+          }
+        }
+      } catch {}
+    }
+
     const payload: Array<{ setting_key: string; setting_value: string; updated_at: string }> = [
       {
         setting_key: 'baf_official_duty_matrix_v4',
@@ -832,10 +846,10 @@ function persistActiveTodayMatrixToStorage(
         updated_at: nowIso,
       },
     ];
-    if (historyToSync && Array.isArray(historyToSync)) {
+    if (effectiveHistory && Array.isArray(effectiveHistory) && effectiveHistory.length > 0) {
       payload.push({
         setting_key: 'baf_duty_ratio_history_v1',
-        setting_value: JSON.stringify(historyToSync),
+        setting_value: JSON.stringify(effectiveHistory),
         updated_at: nowIso,
       });
     }
@@ -845,6 +859,73 @@ function persistActiveTodayMatrixToStorage(
       body: JSON.stringify(payload),
     }).catch((err) => console.warn('Could not persist matrix to server app_settings:', err));
   }
+}
+
+export function repairLegacyAccidentalOct6History(history: DutyRatioVersion[]): {
+  repaired: DutyRatioVersion[];
+  didRepair: boolean;
+} {
+  if (!Array.isArray(history) || history.length === 0) {
+    return { repaired: history, didRepair: false };
+  }
+  const accOct6Idx = history.findIndex(
+    (v) => v && v.id === 'ratio_v_1795337838732' && normalizeDateToISOStr(v.applyFromDate) === '2026-10-06'
+  );
+  if (accOct6Idx === -1) {
+    return { repaired: history, didRepair: false };
+  }
+
+  const repairTs = '2026-11-30T06:10:00.000Z';
+  const accOct6 = history[accOct6Idx];
+  const oldBase = history.find((v) => normalizeDateToISOStr(v?.applyFromDate) === '2026-01-01');
+  const next: DutyRatioVersion[] = [];
+
+  next.push({
+    id: 'ratio_version_base',
+    applyFromDate: '2026-01-01',
+    title: 'All Duty Ratio',
+    matrix: cloneDutyMatrix(INITIAL_OFFICIAL_DUTY_MATRIX),
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: repairTs,
+    notes: 'Official Baseline Duty Ratio (01 Jan 26 – 07 Oct 26)',
+  });
+
+  if (oldBase && Array.isArray(oldBase.matrix) && oldBase.matrix.length > 0 && !history.some((v) => normalizeDateToISOStr(v?.applyFromDate) === '2026-10-08')) {
+    next.push({
+      id: 'ratio_v_2026_10_08',
+      applyFromDate: '2026-10-08',
+      title: 'All Duty Ratio (08 Oct 26)',
+      matrix: cloneDutyMatrix(oldBase.matrix),
+      createdAt: '2026-10-08T00:00:00.000Z',
+      updatedAt: repairTs,
+      notes: 'Updated Duty Ratio effective 08 Oct 26 – 28 Nov 26',
+    });
+  }
+
+  if (!history.some((v) => normalizeDateToISOStr(v?.applyFromDate) === '2026-11-29')) {
+    next.push({
+      id: 'ratio_v_2026_11_29',
+      applyFromDate: '2026-11-29',
+      title: 'All Duty Ratio (29 Nov 26)',
+      matrix: cloneDutyMatrix(accOct6.matrix || []),
+      createdAt: accOct6.createdAt || '2026-11-29T00:00:00.000Z',
+      updatedAt: repairTs,
+      notes: 'Current Duty Ratio effective from 29 Nov 26',
+    });
+  }
+
+  history.forEach((v) => {
+    const dt = normalizeDateToISOStr(v?.applyFromDate) || v?.applyFromDate;
+    if (!dt) return;
+    if (v.id === 'ratio_v_1795337838732' && dt === '2026-10-06') return;
+    if (dt === '2026-01-01') return;
+    if (!next.some((x) => normalizeDateToISOStr(x.applyFromDate) === dt)) {
+      next.push({ ...v, applyFromDate: dt, matrix: cloneDutyMatrix(v.matrix || []) });
+    }
+  });
+
+  next.sort((a, b) => (a.applyFromDate || '').localeCompare(b.applyFromDate || ''));
+  return { repaired: next, didRepair: true };
 }
 
 export function getDutyRatioHistory(): DutyRatioVersion[] {
@@ -863,7 +944,20 @@ export function getDutyRatioHistory(): DutyRatioVersion[] {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
         let hasModified = false;
-        parsed.forEach((item: any) => {
+        let working: any[] = parsed;
+        if (isDefault155UasuOffice()) {
+          const { repaired, didRepair } = repairLegacyAccidentalOct6History(working);
+          if (didRepair) {
+            working = repaired;
+            hasModified = true;
+            try {
+              if (localStorage.getItem('baf_duty_distribution_target_date') === '2026-10-06') {
+                localStorage.setItem('baf_duty_distribution_target_date', '2026-11-29');
+              }
+            } catch {}
+          }
+        }
+        working.forEach((item: any) => {
           if (item && item.applyFromDate) {
             const norm = normalizeDateToISOStr(item.applyFromDate);
             if (norm && norm !== item.applyFromDate) {
@@ -887,10 +981,10 @@ export function getDutyRatioHistory(): DutyRatioVersion[] {
         });
         if (hasModified) {
           try {
-            localStorage.setItem(getRatioHistoryStorageKey(), JSON.stringify(parsed));
+            localStorage.setItem(getRatioHistoryStorageKey(), JSON.stringify(working));
           } catch {}
         }
-        return parsed
+        return working
           .sort((a, b) => (a.applyFromDate || '').localeCompare(b.applyFromDate || ''))
           .map((v: DutyRatioVersion) => ({
             ...v,
@@ -902,8 +996,35 @@ export function getDutyRatioHistory(): DutyRatioVersion[] {
     console.error('Failed to load duty ratio history:', e);
   }
 
-  // Fallback: seed with existing active matrix as initial baseline version
+  // Fallback: compute baseline without mutating localStorage during a read
   const baseMatrix = cloneDutyMatrix(getStoredDutyMatrixInternal());
+  if (isDefault155UasuOffice()) {
+    const defaultInit = getInitialDutyMatrixForActiveOffice();
+    const sameAsInitial = defaultInit.every((defT) => {
+      const curT = baseMatrix.find((x) => x.id === defT.id);
+      return curT && JSON.stringify(curT.data || {}) === JSON.stringify(defT.data || {});
+    });
+    if (!sameAsInitial) {
+      return [
+        {
+          id: 'ratio_version_base',
+          applyFromDate: '2026-01-01',
+          title: 'All Duty Ratio',
+          matrix: defaultInit,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          notes: 'Official Baseline Duty Ratio (01 Jan 26 – 07 Oct 26)',
+        },
+        {
+          id: 'ratio_v_2026_10_08',
+          applyFromDate: '2026-10-08',
+          title: 'All Duty Ratio (08 Oct 26)',
+          matrix: baseMatrix,
+          createdAt: '2026-10-08T00:00:00.000Z',
+          notes: 'Updated Duty Ratio effective from 08 Oct 26',
+        },
+      ];
+    }
+  }
   const initialVersion: DutyRatioVersion = {
     id: 'ratio_version_base',
     applyFromDate: '2026-01-01',
@@ -912,9 +1033,6 @@ export function getDutyRatioHistory(): DutyRatioVersion[] {
     createdAt: new Date().toISOString(),
     notes: 'Initial Official Duty Ratio Matrix',
   };
-  try {
-    localStorage.setItem(getRatioHistoryStorageKey(), JSON.stringify([initialVersion]));
-  } catch (e) {}
   return [initialVersion];
 }
 
@@ -980,6 +1098,25 @@ export function getStoredDutyMatrix(dateStr?: string): DutyRatioTable[] {
   return cloneDutyMatrix(getStoredDutyMatrixInternal());
 }
 
+function hasDailyQuotaCellsChanged(prevMatrix: DutyRatioTable[], nextMatrix: DutyRatioTable[]): boolean {
+  if (!Array.isArray(prevMatrix) || !Array.isArray(nextMatrix)) return true;
+  const prevById = new Map(prevMatrix.map((t) => [t.id, t]));
+  for (const nextT of nextMatrix) {
+    const prevT = prevById.get(nextT.id);
+    if (!prevT) {
+      // Newly added table with non-zero daily allocations counts as a quota change
+      const hasAny = ['Mechanics', 'Avionics', 'GCS', 'Admin'].some((fl) =>
+        ((nextT.data as any)?.[fl] || []).some((n: number) => Number(n) > 0)
+      );
+      if (hasAny) return true;
+      continue;
+    }
+    if (JSON.stringify(prevT.data || {}) !== JSON.stringify(nextT.data || {})) return true;
+    if (JSON.stringify(prevT.dailyRequirements || []) !== JSON.stringify(nextT.dailyRequirements || [])) return true;
+  }
+  return false;
+}
+
 export function saveDutyMatrix(
   matrix: DutyRatioTable[],
   options?: { skipHistorySync?: boolean; targetDate?: string }
@@ -1009,10 +1146,25 @@ export function saveDutyMatrix(
           }
         } else {
           const activeVer = getVersionForDateFromHistory(history, targetISO);
-          const targetId = activeVer?.id || history[history.length - 1]?.id;
-          history = history.map((v) =>
-            v.id === targetId ? { ...v, matrix: cloneDutyMatrix(sanitizedMatrix) } : v
-          );
+          const activeApplyDate = normalizeDateToISOStr(activeVer?.applyFromDate) || '2026-01-01';
+          const quotaChanged = activeVer ? hasDailyQuotaCellsChanged(activeVer.matrix || [], sanitizedMatrix) : true;
+          if (activeVer && targetISO > activeApplyDate && quotaChanged) {
+            // Preserve the earlier historical version intact by creating/updating a version specifically for targetISO
+            const newVer: DutyRatioVersion = {
+              id: `ratio_v_${targetISO.replace(/-/g, '_')}`,
+              applyFromDate: targetISO,
+              title: `All Duty Ratio (${targetISO})`,
+              matrix: cloneDutyMatrix(sanitizedMatrix),
+              createdAt: new Date().toISOString(),
+              notes: `Updated for ${targetISO} (prior dates preserved)`,
+            };
+            history = [...history, newVer].sort((a, b) => (a.applyFromDate || '').localeCompare(b.applyFromDate || ''));
+          } else {
+            const targetId = activeVer?.id || history[history.length - 1]?.id;
+            history = history.map((v) =>
+              v.id === targetId ? { ...v, matrix: cloneDutyMatrix(sanitizedMatrix) } : v
+            );
+          }
           localStorage.setItem(getRatioHistoryStorageKey(), JSON.stringify(history));
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('baf_duty_ratio_history_updated', { detail: { history } }));

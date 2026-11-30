@@ -55,6 +55,9 @@ export const GLOBAL_NON_OFFICE_BACKUP_KEYS = new Set<string>([
   'baf_gmail_user',
   'baf_firebase_quota_exceeded_at',
   'baf_firebase_quota_error_msg',
+  'baf_firebase_quota_telemetry_v1',
+  'baf_155_firebase_override_v1',
+  'baf_custom_office_config',
   'baf_cloud_connected',
   'baf_cloud_last_sync',
   'baf_last_firebase_pull_at',
@@ -71,6 +74,7 @@ export const GLOBAL_NON_OFFICE_BACKUP_KEYS = new Set<string>([
   'baf_skipped_app_version',
   'baf_latest_app_version',
   'baf_theme_pref',
+  'baf_theme_pref_manual_v1',
 ]);
 
 export function normalizeOfficeCodeForCompare(rawCode?: string | null): string {

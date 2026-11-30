@@ -105,7 +105,7 @@ let cleanupTimer: any = null;
 const PRESENCE_HEARTBEAT_INTERVAL_MS = 15 * 60 * 1000; // 15 minutes
 const PRESENCE_WRITE_THROTTLE_MS = 12 * 60 * 1000; // 12 minutes min between passive heartbeat writes
 const PRESENCE_POLL_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes between background polls
-const REALTIME_HISTORY_POLL_MS = 4000; // 4 seconds realtime refresh while Login History view is open
+const REALTIME_HISTORY_POLL_MS = 30000; // 30 seconds refresh while Login History view is open to conserve Firestore reads
 let lastPresencePollAt = 0;
 let lastLoginHistoryPollAt = 0;
 

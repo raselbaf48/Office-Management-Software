@@ -142,10 +142,10 @@ export const DashboardParadeState: React.FC<DashboardParadeStateProps> = ({
     };
   }, []);
 
-  const fetchParadeData = async (targetDate?: string, showLoader: boolean = false) => {
+  const fetchParadeData = async (targetDate?: string | unknown, showLoader: boolean = false) => {
     if (showLoader && !dataRef.current) setLoading(true);
     try {
-      const activeDate = targetDate || selectedDate;
+      const activeDate = typeof targetDate === 'string' && targetDate ? targetDate : selectedDate;
       const params = new URLSearchParams({
         date: activeDate,
         shift: 'Morning',

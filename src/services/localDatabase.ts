@@ -21,7 +21,7 @@ import { INITIAL_AIRMEN } from '../data/initialAirmen';
 import { DUTY_TYPES } from '../data/dutyTypes';
 import { generateOfficialMonthAssignments, getOfficialParadeStateDocument } from '../data/officialJulyAugustData';
 import { calculateDutyStats, detectConflicts, getDaysInMonth, isParadeOnlyDisposalRecord } from '../data/rosterGenerator';
-import { DutyRatioTable, INITIAL_OFFICIAL_DUTY_MATRIX, getInitialDutyMatrixForActiveOffice, getStoredDutyMatrix, getDefaultDutyShortName, saveDutyMatrix, resetDutyMatrixToDefault } from '../data/officialDutyRatioMatrix';
+import { DutyRatioTable, DutyRatioVersion, INITIAL_OFFICIAL_DUTY_MATRIX, getInitialDutyMatrixForActiveOffice, getStoredDutyMatrix, getDefaultDutyShortName, saveDutyMatrix, resetDutyMatrixToDefault, normalizeDateToISOStr, repairLegacyAccidentalOct6History } from '../data/officialDutyRatioMatrix';
 import { findBestAirmanMatch as matchAirmanRankFirst, parseRosterTextHeuristically } from '../utils/airmanMatcher';
 import { sortAirmenBySeniority, normalizeAirmenSeniority, reorderAirmanSeniority } from '../utils/seniority';
 import {
@@ -382,6 +382,10 @@ const IGNORED_SETTING_KEYS = new Set<string>([
   'baf_duty_ratio_unsaved_draft_v1',
   'baf_auto_logout_resume_ctx_v1',
   'baf_master_cloud_pool_v1',
+  'baf_firebase_quota_telemetry_v1',
+  'baf_theme_pref_manual_v1',
+  'baf_custom_office_config',
+  'baf_155_firebase_override_v1',
 ]);
 
 function isSyncableSettingKey(key: string): boolean {
@@ -520,6 +524,9 @@ export class LocalDatabaseEngine {
   public db: LocalStorageDB;
   private isFirebaseSyncing: boolean = false;
   private activeSyncPromise: Promise<boolean> | null = null;
+  private activeSyncRunId: number = 0;
+  private activeSyncIsForced: boolean = false;
+  private lastMismatchFullPullAt: number = 0;
   public isInitialPullDone: boolean = false;
   private isPushing: boolean = false;
   private activePushPromise: Promise<boolean> | null = null;
@@ -892,9 +899,13 @@ export class LocalDatabaseEngine {
     for (const a of airmenList) {
       const key = String(a?.bdNo || a?.id || '').replace(/\D/g, '') || String(a?.id || '');
       feed(
-        `A:${key}|${a?.rank || ''}|${a?.name || ''}|${a?.flightName || ''}|${a?.trade || ''}|${
-          a?.active !== false ? '1' : '0'
-        }|${a?.mobileNo || ''}|${a?.addressBlock || ''}|${a?.remarks || ''}|${a?.leaveReason || ''};`
+        `A:${key}|${a?.serNo ?? ''}|${a?.seniority ?? ''}|${a?.code || ''}|${a?.rank || ''}|${a?.name || ''}|${
+          a?.fullName || ''
+        }|${a?.flightName || ''}|${a?.trade || ''}|${a?.active !== false ? '1' : '0'}|${a?.mobileNo || ''}|${
+          a?.addressBlock || ''
+        }|${a?.permanentAddress || ''}|${a?.bloodGroup || ''}|${a?.dateJoined || ''}|${a?.dateLeft || ''}|${
+          a?.email || ''
+        }|${a?.remarks || ''}|${a?.leaveReason || ''};`
       );
     }
 
@@ -910,13 +921,45 @@ export class LocalDatabaseEngine {
         const shiftKey = String(a.idaShift || 'n').trim() || 'n';
         const scopeKey = String(a.disposalScope || 'ALL').trim() || 'ALL';
         const canonicalKey = `${normAirId}|${dateStr}|${dutyCode}|${shiftKey}|${scopeKey}`;
-        const sig = `${canonicalKey}|${a.proxyForFlight || ''}|${a.notes || ''}|${a.location || ''}`;
+        const sig = `${canonicalKey}|${a.proxyForFlight || ''}|${a.notes || ''}|${a.location || ''}|${
+          a.isOfficial ? '1' : '0'
+        }|${a.isCompleted ? '1' : '0'}`;
         asnByCanonicalKey.set(canonicalKey, sig);
       }
     });
     const sortedAsnKeys = Array.from(asnByCanonicalKey.keys()).sort();
     for (const k of sortedAsnKeys) {
       feed(`D:${asnByCanonicalKey.get(k)};`);
+    }
+
+    const usersList = [...(dbObj.detailedUsers || [])]
+      .filter((u: any) => u && u.remarks !== '__DELETED__' && u.status !== 'DELETED')
+      .sort((a: any, b: any) => {
+        const ka = String(a?.bdNo || a?.userId || a?.id || '').toLowerCase();
+        const kb = String(b?.bdNo || b?.userId || b?.id || '').toLowerCase();
+        return ka.localeCompare(kb);
+      });
+    for (const u of usersList) {
+      feed(
+        `U:${u?.bdNo || u?.userId || u?.id || ''}|${u?.role || ''}|${u?.status || ''}|${u?.rank || ''}|${
+          u?.name || ''
+        }|${u?.trade || ''}|${u?.flightName || ''}|${u?.mobileNo || ''};`
+      );
+    }
+
+    const histList = dbObj.activityHistory || [];
+    const topHistSig = histList
+      .slice(0, 20)
+      .map((h: any) => `${h?.id || ''}:${h?.timestamp || ''}`)
+      .join(',');
+    feed(`H:${histList.length}|${topHistSig};`);
+
+    if (typeof window !== 'undefined') {
+      const settingsSnap = this.getSyncableSettingsSnapshot();
+      const sortedSettingKeys = Object.keys(settingsSnap).sort();
+      for (const sk of sortedSettingKeys) {
+        feed(`S:${sk}=${settingsSnap[sk]};`);
+      }
     }
 
     return `fp_${h1.toString(36)}_${h2.toString(36)}_${airmenList.length}_${sortedAsnKeys.length}`;
@@ -966,16 +1009,45 @@ export class LocalDatabaseEngine {
       const settings = await res.json();
       if (Array.isArray(settings) && settings.length > 0) {
         const pendingSettings = getPendingDeltaQueue().settings || {};
+        let dutyRatioChanged = false;
         settings.forEach((s: any) => {
           if (s && s.setting_key && s.setting_value !== undefined) {
-            const val = typeof s.setting_value === 'string' ? s.setting_value : JSON.stringify(s.setting_value);
-            localStorage.setItem(s.setting_key, val);
-            if (!pendingSettings[s.setting_key] && isSyncableSettingKey(s.setting_key)) {
-              lastSyncedSettingsMap.set(s.setting_key, val);
+            if (pendingSettings[s.setting_key]) return;
+            const rawVal = typeof s.setting_value === 'string' ? s.setting_value : JSON.stringify(s.setting_value);
+            const prev = localStorage.getItem(s.setting_key);
+            let finalVal = rawVal;
+            if (s.setting_key === 'baf_duty_ratio_history_v1') {
+              if (prev) {
+                const { mergedStr } = this.mergeDutyRatioHistories(prev, rawVal, undefined, s.updated_at);
+                finalVal = mergedStr;
+              } else if (isDefault155UasuOffice()) {
+                try {
+                  const parsed = JSON.parse(rawVal);
+                  const { repaired, didRepair } = repairLegacyAccidentalOct6History(parsed);
+                  if (didRepair) finalVal = JSON.stringify(repaired);
+                } catch {}
+              }
+            }
+            if (prev !== finalVal) {
+              localStorage.setItem(s.setting_key, finalVal);
+              if (
+                s.setting_key === 'baf_official_duty_matrix_v4' ||
+                s.setting_key === 'baf_duty_ratio_history_v1' ||
+                s.setting_key === 'baf_duty_distribution_target_date'
+              ) {
+                dutyRatioChanged = true;
+              }
+            }
+            if (isSyncableSettingKey(s.setting_key)) {
+              lastSyncedSettingsMap.set(s.setting_key, finalVal);
             }
           }
         });
         window.dispatchEvent(new CustomEvent('baf_settings_synced'));
+        if (dutyRatioChanged) {
+          window.dispatchEvent(new CustomEvent('baf_duty_ratio_history_updated', { detail: { source: 'server' } }));
+          window.dispatchEvent(new CustomEvent('baf_duty_ratio_updated', { detail: { source: 'server' } }));
+        }
         return true;
       }
     } catch (e) {
@@ -1085,6 +1157,10 @@ export class LocalDatabaseEngine {
         if ((this.db.activityHistory || []).length !== beforeLen) {
           changed = true;
         }
+      }
+
+      if (this.recoverMissingNominalRollAirmenFromActiveProfiles(this.db)) {
+        changed = true;
       }
 
       // 4. Admin Passcode
@@ -1272,6 +1348,87 @@ export class LocalDatabaseEngine {
     }
   }
 
+  private mergeDutyRatioHistories(
+    localStr: string | null,
+    cloudStr: string,
+    localUpdatedAt?: string,
+    cloudUpdatedAt?: string
+  ): { mergedStr: string; changedFromCloud: boolean } {
+    if (!localStr) {
+      if (isDefault155UasuOffice()) {
+        try {
+          const parsedCloud = JSON.parse(cloudStr);
+          const { repaired, didRepair } = repairLegacyAccidentalOct6History(parsedCloud);
+          if (didRepair) {
+            return { mergedStr: JSON.stringify(repaired), changedFromCloud: true };
+          }
+        } catch {}
+      }
+      return { mergedStr: cloudStr, changedFromCloud: false };
+    }
+    try {
+      let localList = JSON.parse(localStr);
+      let cloudList = JSON.parse(cloudStr);
+      if (!Array.isArray(localList) || !Array.isArray(cloudList)) {
+        const lMs = this.parseTimeMs(localUpdatedAt);
+        const cMs = this.parseTimeMs(cloudUpdatedAt);
+        return lMs >= cMs
+          ? { mergedStr: localStr, changedFromCloud: localStr !== cloudStr }
+          : { mergedStr: cloudStr, changedFromCloud: false };
+      }
+
+      let repairedCloud = false;
+      if (isDefault155UasuOffice()) {
+        const locRep = repairLegacyAccidentalOct6History(localList);
+        if (locRep.didRepair) localList = locRep.repaired;
+        const cldRep = repairLegacyAccidentalOct6History(cloudList);
+        if (cldRep.didRepair) {
+          cloudList = cldRep.repaired;
+          repairedCloud = true;
+        }
+      }
+
+      const byDate = new Map<string, DutyRatioVersion>();
+      const getDateKey = (v: any) => normalizeDateToISOStr(v?.applyFromDate) || String(v?.applyFromDate || '').trim();
+
+      cloudList.forEach((c: any) => {
+        const dk = getDateKey(c);
+        if (dk && Array.isArray(c?.matrix)) {
+          byDate.set(dk, { ...c, applyFromDate: dk });
+        }
+      });
+
+      let changedFromCloud = repairedCloud;
+      localList.forEach((l: any) => {
+        const dk = getDateKey(l);
+        if (!dk || !Array.isArray(l?.matrix)) return;
+        const c = byDate.get(dk);
+        if (!c) {
+          byDate.set(dk, { ...l, applyFromDate: dk });
+          changedFromCloud = true;
+          return;
+        }
+        const lMs = this.parseTimeMs((l as any)?.updatedAt || localUpdatedAt || l?.createdAt);
+        const cMs = this.parseTimeMs((c as any)?.updatedAt || cloudUpdatedAt || c?.createdAt);
+        if (lMs > cMs && JSON.stringify(l.matrix) !== JSON.stringify(c.matrix)) {
+          byDate.set(dk, { ...c, ...l, applyFromDate: dk });
+          changedFromCloud = true;
+        }
+      });
+
+      const merged = Array.from(byDate.values()).sort((a, b) =>
+        (a.applyFromDate || '').localeCompare(b.applyFromDate || '')
+      );
+      const mergedStr = JSON.stringify(merged);
+      if (mergedStr !== cloudStr && merged.length !== cloudList.length) {
+        changedFromCloud = true;
+      }
+      return { mergedStr, changedFromCloud };
+    } catch {
+      return { mergedStr: localStr, changedFromCloud: localStr !== cloudStr };
+    }
+  }
+
   /**
    * Synchronize database with Firebase Firestore (Full pull + Pending Delta Reconciliation)
    */
@@ -1286,25 +1443,32 @@ export class LocalDatabaseEngine {
     }
 
     if (this.activeSyncPromise) {
-      return this.activeSyncPromise;
+      if (options?.forceFullPull && !this.activeSyncIsForced) {
+        await this.activeSyncPromise.catch(() => false);
+      } else {
+        return this.activeSyncPromise;
+      }
     }
-    if (this.isFirebaseSyncing) return false;
+
+    const runId = ++this.activeSyncRunId;
+    this.activeSyncIsForced = Boolean(options?.forceFullPull);
 
     this.activeSyncPromise = (async () => {
       this.isFirebaseSyncing = true;
       isSyncingActive = true;
       broadcastSyncState();
 
-      // Watchdog timer ensures Syncing badge can never hang indefinitely
+      // Watchdog timer ensures Syncing badge can never hang indefinitely without clobbering newer runs
       const watchdogTimer = setTimeout(() => {
-        if (this.isFirebaseSyncing || isSyncingActive) {
+        if (this.activeSyncRunId === runId && (this.isFirebaseSyncing || isSyncingActive)) {
           this.isFirebaseSyncing = false;
+          this.activeSyncIsForced = false;
           isSyncingActive = false;
           this.isInitialPullDone = true;
           this.activeSyncPromise = null;
           broadcastSyncState();
         }
-      }, 45000);
+      }, 90000);
 
       try {
       // Capture any in-memory local edits into PendingDeltaQueue before syncing
@@ -1486,21 +1650,7 @@ export class LocalDatabaseEngine {
         }
       };
 
-      const bundleRes = await fetchAllCollectionsViaBundles().catch(() => ({
-        exists: false,
-        index: undefined,
-        airmen: [],
-        assignments: [],
-        history: [],
-        users: [],
-        settingsMeta: {},
-        hasAirmenBundle: false,
-        hasUsersBundle: false,
-        hasHistoryBundle: false,
-        hasSettingsBundle: false,
-        repairedMonths: [] as string[],
-        rawIntegrityVerifiedV4: false,
-      }));
+      const bundleRes = await fetchAllCollectionsViaBundles();
 
       let missingAirmenBundle = false;
       let missingUsersBundle = false;
@@ -1521,7 +1671,8 @@ export class LocalDatabaseEngine {
         missingUsersBundle = !bundleRes.hasUsersBundle;
         missingHistoryBundle = !bundleRes.hasHistoryBundle;
         missingAssignmentsBundle = bundleRes.assignments.length === 0;
-        const shouldCheckRawAirmenDiff = missingAirmenBundle || !bundleRes.rawIntegrityVerifiedV4;
+        const shouldCheckRawAirmenDiff =
+          missingAirmenBundle || !bundleRes.rawIntegrityVerifiedV4;
 
         if (shouldCheckRawAirmenDiff || missingUsersBundle || missingHistoryBundle || missingAssignmentsBundle) {
           const [rawA, rawU, rawH, rawD] = await Promise.all([
@@ -1534,6 +1685,8 @@ export class LocalDatabaseEngine {
             if (missingAirmenBundle || fbAirmen.length === 0) {
               fbAirmen = rawA;
             } else {
+              const localDeletedAirmen = getPendingDeltaQueue().deletedAirmen || {};
+              const indexUpdatedMs = this.parseTimeMs(bundleRes.index?.updatedAt);
               const bundleByKey = new Map<string, { idx: number; doc: any }>();
               fbAirmen.forEach((a: any, idx: number) => {
                 const bk = String(a?.bdNo || a?.id || '').replace(/\D/g, '');
@@ -1543,11 +1696,19 @@ export class LocalDatabaseEngine {
                 if (!ra || ra?.remarks === '__DELETED__' || ra?.isDeleted === true) return;
                 const rk = String(ra?.bdNo || ra?.id || '').replace(/\D/g, '');
                 if (!rk) return;
+                if (localDeletedAirmen[rk] || localDeletedAirmen[getAirmanDocId(ra)]) return;
+                if (this.wasAirmanDeletedMoreRecentlyInHistory(rk, ra.updatedAt, fbHistory)) return;
                 const existing = bundleByKey.get(rk);
                 if (!existing) {
-                  fbAirmen.push(ra);
-                  bundleByKey.set(rk, { idx: fbAirmen.length - 1, doc: ra });
-                  repairedRawAirmen = true;
+                  if (
+                    missingAirmenBundle ||
+                    !bundleRes.rawIntegrityVerifiedV4 ||
+                    this.parseTimeMs(ra.updatedAt) > indexUpdatedMs
+                  ) {
+                    fbAirmen.push(ra);
+                    bundleByKey.set(rk, { idx: fbAirmen.length - 1, doc: ra });
+                    repairedRawAirmen = true;
+                  }
                 } else if (
                   existing.doc?.remarks !== '__DELETED__' &&
                   existing.doc?.isDeleted !== true &&
@@ -1623,6 +1784,9 @@ export class LocalDatabaseEngine {
       const pushedUserIds: string[] = [];
       const pushedSettingKeys: string[] = [];
 
+      let needsDeletedAirmenPush = false;
+      let repairedMissingNominalAirmen = false;
+
       const reconcileFetchedData = (
         modeIncremental: boolean,
         cloudAirmen: any[],
@@ -1642,6 +1806,8 @@ export class LocalDatabaseEngine {
         pushedHistoryIds.length = 0;
         pushedUserIds.length = 0;
         pushedSettingKeys.length = 0;
+        needsDeletedAirmenPush = false;
+        repairedMissingNominalAirmen = false;
 
         const candidateDb: LocalStorageDB = {
           ...this.db,
@@ -1653,12 +1819,15 @@ export class LocalDatabaseEngine {
 
         // 1. Reconcile Airmen
         const airmenMap = new Map<string, any>();
+        const cloudDeletedAirmenKeys = new Set<string>();
         const getCanonicalAirKey = (a: any) => {
           const cleanBd = String(a?.bdNo || a?.id || '').replace(/\D/g, '');
           return cleanBd || String(a?.id || '');
         };
 
         const default155 = isDefault155UasuOffice();
+        const pendingDeletedAirmen = pendingQueue.deletedAirmen || {};
+
         if (modeIncremental) {
           (this.db.airmen || []).forEach((a: any) => {
             if (default155 && isForeignOfficeLeakedInto155(a)) return;
@@ -1671,8 +1840,16 @@ export class LocalDatabaseEngine {
           if (default155 && isForeignOfficeLeakedInto155(a)) return;
           const k = getCanonicalAirKey(a);
           if (!k) return;
+          const docId = getAirmanDocId(a);
           if (a?.remarks === '__DELETED__' || a?.isDeleted === true) {
+            cloudDeletedAirmenKeys.add(k);
             airmenMap.delete(k);
+            return;
+          }
+          const localDelTime = pendingDeletedAirmen[k] || pendingDeletedAirmen[docId];
+          if (localDelTime && this.parseTimeMs(localDelTime) >= this.parseTimeMs(a?.updatedAt)) {
+            cloudDeletedAirmenKeys.add(k);
+            needsDeletedAirmenPush = true;
             return;
           }
           airmenMap.set(k, a);
@@ -1682,6 +1859,7 @@ export class LocalDatabaseEngine {
           if (default155 && isForeignOfficeLeakedInto155(localA)) return;
           const k = getCanonicalAirKey(localA);
           const docId = getAirmanDocId(localA);
+          if (pendingDeletedAirmen[k] || pendingDeletedAirmen[docId]) return;
           const pendingTime = pendingQueue.airmen[docId];
           const cloudA = k ? airmenMap.get(k) : undefined;
           if (pendingTime) {
@@ -1698,7 +1876,7 @@ export class LocalDatabaseEngine {
           }
         });
 
-        if (airmenMap.size > 0) {
+        if (airmenMap.size > 0 || cloudAirmen.length > 0) {
           candidateDb.airmen = normalizeAirmenSeniority(
             Array.from(airmenMap.values()).map((a) => enrichAirmanWithInitialBaseline(a, default155))
           );
@@ -1922,6 +2100,10 @@ export class LocalDatabaseEngine {
 
         if (!isDefaultOffice) {
           this.reconcileCustomOfficeAirmenAndUsers(candidateDb, false);
+        } else {
+          if (this.recoverMissingNominalRollAirmenFromActiveProfiles(candidateDb, cloudDeletedAirmenKeys)) {
+            repairedMissingNominalAirmen = true;
+          }
         }
 
         // 5. Reconcile App Settings
@@ -1930,6 +2112,23 @@ export class LocalDatabaseEngine {
           if (!isSyncableSettingKey(k)) return;
           const pendingTime = pendingQueue.settings[k];
           const localValStr = window.localStorage.getItem(k);
+
+          if (k === 'baf_duty_ratio_history_v1') {
+            const { mergedStr, changedFromCloud } = this.mergeDutyRatioHistories(
+              localValStr,
+              info.valueStr,
+              pendingTime,
+              info.updatedAt
+            );
+            if (mergedStr !== localValStr) settingsChanged = true;
+            window.localStorage.setItem(k, mergedStr);
+            lastSyncedSettingsMap.set(k, mergedStr);
+            if (changedFromCloud) {
+              pushBackSettings.push({ settingKey: k, value: mergedStr, updatedAt: new Date().toISOString() });
+            }
+            if (pendingTime) pushedSettingKeys.push(k);
+            return;
+          }
 
           if (pendingTime && localValStr !== null) {
             if (k === 'baf_official_duty_matrix_v4') {
@@ -1966,10 +2165,26 @@ export class LocalDatabaseEngine {
           }
         });
 
+        // If Cloud lacks baf_duty_ratio_history_v1 while local has it, push local multi-version history back to Cloud
+        if (!cloudSettingsMeta['baf_duty_ratio_history_v1']) {
+          const histStorageKey = getOfficeScopedStorageKey('baf_duty_ratio_history_v1');
+          const localHistVal = window.localStorage.getItem(histStorageKey);
+          if (localHistVal) {
+            pushBackSettings.push({
+              settingKey: 'baf_duty_ratio_history_v1',
+              value: localHistVal,
+              updatedAt: pendingQueue.settings['baf_duty_ratio_history_v1'] || new Date().toISOString(),
+            });
+            if (pendingQueue.settings['baf_duty_ratio_history_v1']) {
+              pushedSettingKeys.push('baf_duty_ratio_history_v1');
+            }
+          }
+        }
+
         Object.entries(pendingQueue.settings || {}).forEach(([k, updatedIso]) => {
           if (!cloudSettingsMeta[k] && isSyncableSettingKey(k)) {
             const val = window.localStorage.getItem(k);
-            if (val !== null) {
+            if (val !== null && !pushBackSettings.some((p) => p.settingKey === k)) {
               pushBackSettings.push({ settingKey: k, value: val, updatedAt: updatedIso });
               pushedSettingKeys.push(k);
             }
@@ -2017,7 +2232,7 @@ export class LocalDatabaseEngine {
       const needsBundleRepair =
         usedBundles &&
         !isFirestoreQuotaExceeded() &&
-        (((missingAirmenBundle || repairedRawAirmen) && (newDb.airmen || []).length > 0) ||
+        (((missingAirmenBundle || repairedRawAirmen || repairedMissingNominalAirmen) && (newDb.airmen || []).length > 0) ||
           (missingUsersBundle && (newDb.detailedUsers || []).length > 0) ||
           (missingHistoryBundle && (newDb.activityHistory || []).length > 0) ||
           (missingAssignmentsBundle && Object.keys(newDb.assignments || {}).length > 0) ||
@@ -2046,6 +2261,7 @@ export class LocalDatabaseEngine {
         changedCollections.push('airmen', 'duty_assignments', 'parade_states', 'user_profiles', 'app_settings');
       } else if (
         needsBundleRepair ||
+        needsDeletedAirmenPush ||
         pushBackAirmen.length > 0 ||
         pushBackMonths.size > 0 ||
         pushBackHistory.length > 0 ||
@@ -2060,9 +2276,13 @@ export class LocalDatabaseEngine {
         const repairMonths = repairAllAssignments
           ? Object.keys(newDb.assignments || {})
           : Array.from(pushBackMonths);
+        const shouldPushAirmenBundle =
+          needsDeletedAirmenPush ||
+          pushBackAirmen.length > 0 ||
+          ((missingAirmenBundle || repairedRawAirmen || repairedMissingNominalAirmen) && (newDb.airmen || []).length > 0);
 
         await pushBundlesToFirebase({
-          airmen: (pushBackAirmen.length > 0 || ((missingAirmenBundle || repairedRawAirmen) && (newDb.airmen || []).length > 0)) ? newDb.airmen || [] : undefined,
+          airmen: shouldPushAirmenBundle ? newDb.airmen || [] : undefined,
           assignmentsByMonth: repairMonths.length > 0 ? newDb.assignments || {} : undefined,
           touchedMonths: repairMonths.length > 0 ? repairMonths : undefined,
           deletedAssignments: pushBackDeletedAssignments,
@@ -2075,7 +2295,7 @@ export class LocalDatabaseEngine {
           markIntegrityVerifiedV4: needsBundleRepair ? true : undefined,
           reason: needsBundleRepair ? 'bundle_index_self_heal' : 'login_delta_merge',
         });
-        if (pushBackAirmen.length > 0 || ((missingAirmenBundle || repairedRawAirmen) && (newDb.airmen || []).length > 0)) changedCollections.push('airmen');
+        if (shouldPushAirmenBundle) changedCollections.push('airmen');
         if (repairMonths.length > 0 || needsBundleRepair) changedCollections.push('duty_assignments');
         if (pushBackHistory.length > 0 || (missingHistoryBundle && (newDb.activityHistory || []).length > 0)) changedCollections.push('parade_states');
         if (pushBackUsers.length > 0 || (missingUsersBundle && (newDb.detailedUsers || []).length > 0)) changedCollections.push('user_profiles');
@@ -2089,6 +2309,7 @@ export class LocalDatabaseEngine {
 
       if (
         pushedAirmenIds.length > 0 ||
+        Object.keys(pendingQueue.deletedAirmen || {}).length > 0 ||
         pushedAssignmentDocIds.length > 0 ||
         pushedHistoryIds.length > 0 ||
         pushedUserIds.length > 0 ||
@@ -2096,11 +2317,17 @@ export class LocalDatabaseEngine {
       ) {
         clearPendingDeltas({
           airmenIds: pushedAirmenIds,
+          deletedAirmenIds: Object.keys(pendingQueue.deletedAirmen || {}),
           assignmentDocIds: pushedAssignmentDocIds,
           historyIds: pushedHistoryIds,
           userIds: pushedUserIds,
           settingKeys: pushedSettingKeys,
         });
+      }
+
+      // Guard against stale async run overwriting newer state
+      if (this.activeSyncRunId !== runId) {
+        return false;
       }
 
       const curMatrix = window.localStorage.getItem('baf_official_duty_matrix_v4');
@@ -2145,8 +2372,9 @@ export class LocalDatabaseEngine {
       window.dispatchEvent(new CustomEvent('baf_db_updated', { detail: { source: 'firebase' } }));
       window.dispatchEvent(new CustomEvent('baf_state_updated', { detail: { source: 'firebase' } }));
       window.dispatchEvent(new CustomEvent('baf_duty_distribution_updated', { detail: { source: 'firebase' } }));
-      if (settingsChangedFromCloud) {
+      if (settingsChangedFromCloud || options?.forceFullPull) {
         window.dispatchEvent(new CustomEvent('baf_settings_updated', { detail: { source: 'firebase' } }));
+        window.dispatchEvent(new CustomEvent('baf_duty_ratio_history_updated', { detail: { source: 'firebase' } }));
         window.dispatchEvent(new CustomEvent('baf_duty_ratio_updated', { detail: { source: 'firebase' } }));
       }
 
@@ -2186,15 +2414,18 @@ export class LocalDatabaseEngine {
       return quotaHit;
       } finally {
         clearTimeout(watchdogTimer);
-        this.isFirebaseSyncing = false;
-        isSyncingActive = false;
-        this.isInitialPullDone = true;
-        this.activeSyncPromise = null;
-        broadcastSyncState();
-        if (this.hasUnsyncedDifferences(this.db) && isFirebaseConfigured && !isFirestoreQuotaExceeded()) {
-          setTimeout(() => {
-            this.saveToFirebase(this.db, false).catch(() => {});
-          }, 600);
+        if (this.activeSyncRunId === runId) {
+          this.isFirebaseSyncing = false;
+          this.activeSyncIsForced = false;
+          isSyncingActive = false;
+          this.isInitialPullDone = true;
+          this.activeSyncPromise = null;
+          broadcastSyncState();
+          if (this.hasUnsyncedDifferences(this.db) && isFirebaseConfigured && !isFirestoreQuotaExceeded()) {
+            setTimeout(() => {
+              this.saveToFirebase(this.db, false).catch(() => {});
+            }, 600);
+          }
         }
       }
     })();
@@ -2234,7 +2465,7 @@ export class LocalDatabaseEngine {
         detailedUsers: [...(this.db.detailedUsers || [])],
       };
 
-      const bundleIndex = await fetchBundleIndexFromFirebase().catch(() => null);
+      const bundleIndex = await fetchBundleIndexFromFirebase();
       if (bundleIndex) {
         const monthsToPull = targets.includes('duty_assignments')
           ? (changedMonths && changedMonths.length > 0 ? changedMonths : bundleIndex.months)
@@ -2251,15 +2482,19 @@ export class LocalDatabaseEngine {
         if (targets.includes('airmen') && bRes.airmen.length > 0) {
           const map = new Map<string, any>();
           const getKey = (a: any) => String(a?.bdNo || a?.id || '').replace(/\D/g, '') || String(a?.id || '');
+          const delAirMap = pendingQueue.deletedAirmen || {};
           bRes.airmen.forEach((ca: any) => {
             if (!ca || ca?.remarks === '__DELETED__' || ca?.isDeleted === true) return;
             const k = getKey(ca);
+            const docId = getAirmanDocId(ca);
+            if (delAirMap[k] || delAirMap[docId]) return;
             if (k) map.set(k, ca);
           });
           (this.db.airmen || []).forEach((la: any) => {
             const docId = getAirmanDocId(la);
+            const k = getKey(la);
+            if (delAirMap[k] || delAirMap[docId]) return;
             if (pendingQueue.airmen[docId]) {
-              const k = getKey(la);
               if (k) map.set(k, { ...map.get(k), ...la });
             }
           });
@@ -2267,6 +2502,9 @@ export class LocalDatabaseEngine {
           newDb.airmen = normalizeAirmenSeniority(
             Array.from(map.values()).map((a) => enrichAirmanWithInitialBaseline(a, default155))
           );
+          if (default155) {
+            this.recoverMissingNominalRollAirmenFromActiveProfiles(newDb);
+          }
           dbChanged = true;
         }
 
@@ -2357,9 +2595,17 @@ export class LocalDatabaseEngine {
             if (!isSyncableSettingKey(k)) return;
             if (pendingQueue.settings[k]) return;
             const prev = window.localStorage.getItem(k);
-            if (prev !== info.valueStr) {
-              window.localStorage.setItem(k, info.valueStr);
-              lastSyncedSettingsMap.set(k, info.valueStr);
+            let nextVal = info.valueStr;
+            if (k === 'baf_duty_ratio_history_v1') {
+              const mergeRes = this.mergeDutyRatioHistories(prev, info.valueStr, undefined, info.updatedAt);
+              nextVal = mergeRes.mergedStr;
+              if (mergeRes.changedFromCloud) {
+                recordPendingDeltas({ settingKeys: [k] });
+              }
+            }
+            if (prev !== nextVal) {
+              window.localStorage.setItem(k, nextVal);
+              lastSyncedSettingsMap.set(k, nextVal);
               settingsChanged = true;
             }
           });
@@ -2485,9 +2731,17 @@ export class LocalDatabaseEngine {
             if (!isSyncableSettingKey(k)) return;
             if (pendingQueue.settings[k]) return;
             const prev = window.localStorage.getItem(k);
-            if (prev !== info.valueStr) {
-              window.localStorage.setItem(k, info.valueStr);
-              lastSyncedSettingsMap.set(k, info.valueStr);
+            let nextVal = info.valueStr;
+            if (k === 'baf_duty_ratio_history_v1') {
+              const mergeRes = this.mergeDutyRatioHistories(prev, info.valueStr, undefined, info.updatedAt);
+              nextVal = mergeRes.mergedStr;
+              if (mergeRes.changedFromCloud) {
+                recordPendingDeltas({ settingKeys: [k] });
+              }
+            }
+            if (prev !== nextVal) {
+              window.localStorage.setItem(k, nextVal);
+              lastSyncedSettingsMap.set(k, nextVal);
               settingsChanged = true;
             }
           });
@@ -2511,10 +2765,15 @@ export class LocalDatabaseEngine {
       if (settingsChanged) {
         this.getManifestExtraMeta(this.db);
         window.dispatchEvent(new CustomEvent('baf_settings_updated', { detail: { source: 'firebase' } }));
+        window.dispatchEvent(new CustomEvent('baf_duty_ratio_history_updated', { detail: { source: 'firebase' } }));
         window.dispatchEvent(new CustomEvent('baf_duty_ratio_updated', { detail: { source: 'firebase' } }));
       }
       if (expectedDataHash && !hasPendingDeltas() && this.computeLocalDataFingerprint(this.db) !== expectedDataHash) {
-        void this.syncFromFirebase({ forceFullPull: true });
+        const nowMs = Date.now();
+        if (nowMs - this.lastMismatchFullPullAt > 5 * 60 * 1000) {
+          this.lastMismatchFullPullAt = nowMs;
+          void this.syncFromFirebase({ forceFullPull: true });
+        }
       }
       return true;
     } catch {
@@ -2611,6 +2870,16 @@ export class LocalDatabaseEngine {
       return !prev || JSON.stringify(stripVolatileFields(prev)) !== JSON.stringify(stripVolatileFields(a));
     });
 
+    const deletedAirmen = (lastSyncedDb.airmen || []).filter((prev: any) => {
+      const cleanBd = String(prev?.bdNo || prev?.id || '').replace(/\D/g, '');
+      if (cleanBd === '48456' || prev?.isProtected === true) return false;
+      const stillExists = (currDb.airmen || []).some(
+        (a: any) =>
+          a.id === prev.id || (cleanBd && a.bdNo && String(a.bdNo).replace(/\D/g, '') === cleanBd)
+      );
+      return !stillExists;
+    });
+
     const changedAssignments: any[] = [];
     const deletedAssignments: any[] = [];
     const prevAsnMap = new Map<string, any>();
@@ -2671,6 +2940,7 @@ export class LocalDatabaseEngine {
 
     return {
       changedAirmen,
+      deletedAirmen,
       changedAssignments,
       deletedAssignments,
       changedHistory,
@@ -2687,6 +2957,7 @@ export class LocalDatabaseEngine {
     const diffNow = this.computeCurrentDiff();
     const hasNewDiffs =
       diffNow.changedAirmen.length > 0 ||
+      diffNow.deletedAirmen.length > 0 ||
       diffNow.changedAssignments.length > 0 ||
       diffNow.deletedAssignments.length > 0 ||
       diffNow.changedHistory.length > 0 ||
@@ -2711,6 +2982,7 @@ export class LocalDatabaseEngine {
 
     recordPendingDeltas({
       airmen: diffNow.changedAirmen,
+      deletedAirmen: diffNow.deletedAirmen,
       assignments: diffNow.changedAssignments,
       deletedAssignments: diffNow.deletedAssignments,
       history: diffNow.changedHistory,
@@ -2796,6 +3068,7 @@ export class LocalDatabaseEngine {
     });
 
     const airmenList = Array.from(airmenToPushMap.values());
+    const deletedAirmenKeys = Object.keys(pending.deletedAirmen || {});
     const assignUpsertList = Array.from(assignToPushMap.values());
     const assignDelList = Array.from(assignToDelMap.values());
     const histList = Array.from(histToPushMap.values());
@@ -2804,6 +3077,7 @@ export class LocalDatabaseEngine {
 
     if (
       airmenList.length === 0 &&
+      deletedAirmenKeys.length === 0 &&
       assignUpsertList.length === 0 &&
       assignDelList.length === 0 &&
       histList.length === 0 &&
@@ -2829,121 +3103,144 @@ export class LocalDatabaseEngine {
           if (/^\d{4}-\d{2}$/.test(ym)) touchedMonthsSet.add(ym);
         });
         const touchedMonths = Array.from(touchedMonthsSet);
+        const shouldPushAirmen = airmenList.length > 0 || deletedAirmenKeys.length > 0;
 
-        // Multi-user concurrency guard: if another device updated bundles since our last handled revision,
-        // fetch ONLY the dirty bundles we are about to write and merge newer remote records first.
+        // Multi-user concurrency guard:
+        // Always fetch remote __bundle_airmen_v1 when pushing airmen changes so another device's airmen are never overwritten;
+        // also merge other dirty bundles if another session bumped sync_manifest.
         const latestManifest = await fetchSyncManifestFromFirebase(true).catch(() => null);
-        if (
+        const hasRemoteManifestBump = Boolean(
           latestManifest &&
-          latestManifest.revision > this.lastHandledRevision &&
-          latestManifest.updatedBySessionId !== CLIENT_SESSION_ID
-        ) {
-          const remoteBundles = await fetchSpecificBundlesFromFirebase({
-            airmen: airmenList.length > 0,
+            latestManifest.revision > this.lastHandledRevision &&
+            latestManifest.updatedBySessionId !== CLIENT_SESSION_ID
+        );
+
+        let remoteBundles: Awaited<ReturnType<typeof fetchSpecificBundlesFromFirebase>> | null = null;
+        if (hasRemoteManifestBump) {
+          remoteBundles = await fetchSpecificBundlesFromFirebase({
+            airmen: shouldPushAirmen,
             users: userList.length > 0,
             history: histList.length > 0,
             settings: settingsList.length > 0,
             months: touchedMonths,
-          }).catch(() => null);
+          });
+        } else if (shouldPushAirmen) {
+          remoteBundles = await fetchSpecificBundlesFromFirebase({
+            airmen: true,
+          });
+        }
 
-          if (remoteBundles) {
-            if (airmenList.length > 0 && remoteBundles.airmen.length > 0) {
-              const airMap = new Map<string, any>();
-              const getKey = (a: any) => String(a?.bdNo || a?.id || '').replace(/\D/g, '') || String(a?.id || '');
-              (this.db.airmen || []).forEach((a) => airMap.set(getKey(a), a));
-              remoteBundles.airmen.forEach((ra: any) => {
-                const docId = getAirmanDocId(ra);
-                if (pending.airmen[docId]) return;
-                const k = getKey(ra);
-                if (ra?.remarks === '__DELETED__' || ra?.isDeleted === true) {
+        if (remoteBundles) {
+          if (shouldPushAirmen && remoteBundles.airmen.length > 0) {
+            const airMap = new Map<string, any>();
+            const getKey = (a: any) => String(a?.bdNo || a?.id || '').replace(/\D/g, '') || String(a?.id || '');
+            const pendingDelAir = pending.deletedAirmen || {};
+            (this.db.airmen || []).forEach((a) => {
+              const k = getKey(a);
+              const docId = getAirmanDocId(a);
+              if (k && !pendingDelAir[k] && !pendingDelAir[docId]) {
+                airMap.set(k, a);
+              }
+            });
+            remoteBundles.airmen.forEach((ra: any) => {
+              const docId = getAirmanDocId(ra);
+              const k = getKey(ra);
+              if (!k) return;
+              if (pending.airmen[docId]) return;
+              if (pendingDelAir[k] || pendingDelAir[docId]) return;
+              if (ra?.remarks === '__DELETED__' || ra?.isDeleted === true) {
+                if (hasRemoteManifestBump) {
                   airMap.delete(k);
-                } else {
-                  const localA = airMap.get(k);
-                  if (!localA || this.parseTimeMs(ra.updatedAt) >= this.parseTimeMs((localA as any).updatedAt)) {
-                    airMap.set(k, { ...localA, ...ra });
-                  }
                 }
-              });
-              this.db.airmen = normalizeAirmenSeniority(Array.from(airMap.values()));
-            }
-
-            if (touchedMonths.length > 0 && remoteBundles.assignments.length > 0) {
-              const lastPullMs = this.parseTimeMs(this.lastPullAt);
-              const pendingAsnDocIds = new Set<string>([
-                ...Array.from(assignToPushMap.keys()),
-                ...Array.from(assignToDelMap.keys()),
-              ]);
-              const pendingDelIds = new Set<string>(Array.from(assignToDelMap.keys()));
-
-              const byMonthMap = new Map<string, Map<string, any>>();
-              touchedMonths.forEach((ym) => byMonthMap.set(ym, new Map<string, any>()));
-              remoteBundles.assignments.forEach((ra: any) => {
-                const normRa = normalizeAssignmentRecord(ra);
-                const ym = String(normRa?.date || '').slice(0, 7);
-                if (!byMonthMap.has(ym)) return;
-                const docId = getAssignmentDocId(normRa);
-                if (pendingAsnDocIds.has(docId)) return;
-                if (normRa.isDeleted || isCorruptedAssignmentRecord(normRa)) return;
-                const clean = { ...normRa };
-                delete clean.isDeleted;
-                byMonthMap.get(ym)!.set(docId, clean);
-              });
-
-              touchedMonths.forEach((ym) => {
-                const mMap = byMonthMap.get(ym)!;
-                (this.db.assignments?.[ym] || []).forEach((la: any) => {
-                  const normLa = normalizeAssignmentRecord(la);
-                  const docId = getAssignmentDocId(normLa);
-                  if (pendingDelIds.has(docId)) return;
-                  if (pendingAsnDocIds.has(docId)) {
-                    mMap.set(docId, normLa);
-                  } else if (!mMap.has(docId) && this.parseTimeMs((normLa as any).updatedAt) > lastPullMs) {
-                    mMap.set(docId, normLa);
-                  }
-                });
-                const mergedList = Array.from(mMap.values());
-                if (mergedList.length > 0) {
-                  this.db.assignments[ym] = mergedList;
-                } else {
-                  delete this.db.assignments[ym];
-                }
-              });
-            }
-
-            if (histList.length > 0 && remoteBundles.history.length > 0) {
-              const hMap = new Map<string, ActivityHistoryItem>();
-              remoteBundles.history.forEach((rh: any) => rh?.id && hMap.set(rh.id, rh));
-              (this.db.activityHistory || []).forEach((lh: any) => {
-                if (lh?.id && (!hMap.has(lh.id) || pending.history[sanitizeDocId(lh.id)])) {
-                  hMap.set(lh.id, lh);
-                }
-              });
-              this.db.activityHistory = Array.from(hMap.values()).sort(
-                (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-              );
-            }
-
-            if (userList.length > 0 && remoteBundles.users.length > 0) {
-              const uMap = new Map<string, any>();
-              const getUk = (u: any) => String(u?.bdNo || u?.id || '').replace(/^BD\/?/i, '').trim().toLowerCase();
-              (this.db.detailedUsers || []).forEach((u: any) => uMap.set(getUk(u), u));
-              remoteBundles.users.forEach((ru: any) => {
-                const docId = getUserProfileDocId(ru);
-                if (pending.users[docId]) return;
-                const uk = getUk(ru);
-                if (ru?.remarks === '__DELETED__' || ru?.status === 'DELETED') {
-                  uMap.delete(uk);
-                } else {
-                  const lu = uMap.get(uk);
-                  if (!lu || this.parseTimeMs(ru.updatedAt) >= this.parseTimeMs(lu.updatedAt)) {
-                    uMap.set(uk, ru);
-                  }
-                }
-              });
-              this.db.detailedUsers = Array.from(uMap.values());
-            }
+                return;
+              }
+              const localA = airMap.get(k);
+              if (!localA || this.parseTimeMs(ra.updatedAt) >= this.parseTimeMs((localA as any).updatedAt)) {
+                airMap.set(k, { ...localA, ...ra });
+              }
+            });
+            this.db.airmen = normalizeAirmenSeniority(Array.from(airMap.values()));
           }
-          this.recordHandledRevision(latestManifest.revision);
+
+          if (hasRemoteManifestBump && touchedMonths.length > 0 && remoteBundles.assignments.length > 0) {
+            const lastPullMs = this.parseTimeMs(this.lastPullAt);
+            const pendingAsnDocIds = new Set<string>([
+              ...Array.from(assignToPushMap.keys()),
+              ...Array.from(assignToDelMap.keys()),
+            ]);
+            const pendingDelIds = new Set<string>(Array.from(assignToDelMap.keys()));
+
+            const byMonthMap = new Map<string, Map<string, any>>();
+            touchedMonths.forEach((ym) => byMonthMap.set(ym, new Map<string, any>()));
+            remoteBundles.assignments.forEach((ra: any) => {
+              const normRa = normalizeAssignmentRecord(ra);
+              const ym = String(normRa?.date || '').slice(0, 7);
+              if (!byMonthMap.has(ym)) return;
+              const docId = getAssignmentDocId(normRa);
+              if (pendingAsnDocIds.has(docId)) return;
+              if (normRa.isDeleted || isCorruptedAssignmentRecord(normRa)) return;
+              const clean = { ...normRa };
+              delete clean.isDeleted;
+              byMonthMap.get(ym)!.set(docId, clean);
+            });
+
+            touchedMonths.forEach((ym) => {
+              const mMap = byMonthMap.get(ym)!;
+              (this.db.assignments?.[ym] || []).forEach((la: any) => {
+                const normLa = normalizeAssignmentRecord(la);
+                const docId = getAssignmentDocId(normLa);
+                if (pendingDelIds.has(docId)) return;
+                if (pendingAsnDocIds.has(docId)) {
+                  mMap.set(docId, normLa);
+                } else if (!mMap.has(docId) && this.parseTimeMs((normLa as any).updatedAt) > lastPullMs) {
+                  mMap.set(docId, normLa);
+                }
+              });
+              const mergedList = Array.from(mMap.values());
+              if (mergedList.length > 0) {
+                this.db.assignments[ym] = mergedList;
+              } else {
+                delete this.db.assignments[ym];
+              }
+            });
+          }
+
+          if (hasRemoteManifestBump && histList.length > 0 && remoteBundles.history.length > 0) {
+            const hMap = new Map<string, ActivityHistoryItem>();
+            remoteBundles.history.forEach((rh: any) => rh?.id && hMap.set(rh.id, rh));
+            (this.db.activityHistory || []).forEach((lh: any) => {
+              if (lh?.id && (!hMap.has(lh.id) || pending.history[sanitizeDocId(lh.id)])) {
+                hMap.set(lh.id, lh);
+              }
+            });
+            this.db.activityHistory = Array.from(hMap.values()).sort(
+              (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+            );
+          }
+
+          if (hasRemoteManifestBump && userList.length > 0 && remoteBundles.users.length > 0) {
+            const uMap = new Map<string, any>();
+            const getUk = (u: any) => String(u?.bdNo || u?.id || '').replace(/^BD\/?/i, '').trim().toLowerCase();
+            (this.db.detailedUsers || []).forEach((u: any) => uMap.set(getUk(u), u));
+            remoteBundles.users.forEach((ru: any) => {
+              const docId = getUserProfileDocId(ru);
+              if (pending.users[docId]) return;
+              const uk = getUk(ru);
+              if (ru?.remarks === '__DELETED__' || ru?.status === 'DELETED') {
+                uMap.delete(uk);
+              } else {
+                const lu = uMap.get(uk);
+                if (!lu || this.parseTimeMs(ru.updatedAt) >= this.parseTimeMs(lu.updatedAt)) {
+                  uMap.set(uk, ru);
+                }
+              }
+            });
+            this.db.detailedUsers = Array.from(uMap.values());
+          }
+
+          if (hasRemoteManifestBump && latestManifest) {
+            this.recordHandledRevision(latestManifest.revision);
+          }
         }
 
         emitSyncProgress(45, 'Packing & uploading changed bundles to Firebase...');
@@ -2954,7 +3251,7 @@ export class LocalDatabaseEngine {
         });
 
         await pushBundlesToFirebase({
-          airmen: airmenList.length > 0 ? this.db.airmen || [] : undefined,
+          airmen: shouldPushAirmen ? this.db.airmen || [] : undefined,
           assignmentsByMonth: touchedMonths.length > 0 ? this.db.assignments || {} : undefined,
           touchedMonths: touchedMonths.length > 0 ? touchedMonths : undefined,
           deletedAssignments: assignDelList,
@@ -2967,7 +3264,7 @@ export class LocalDatabaseEngine {
           reason,
         });
 
-        if (airmenList.length > 0) changedCollections.push('airmen');
+        if (shouldPushAirmen) changedCollections.push('airmen');
         if (touchedMonths.length > 0) changedCollections.push('duty_assignments');
         if (histList.length > 0) changedCollections.push('parade_states');
         if (userList.length > 0) changedCollections.push('user_profiles');
@@ -2986,6 +3283,7 @@ export class LocalDatabaseEngine {
 
         clearPendingDeltas({
           airmenIds: Object.keys(pending.airmen || {}),
+          deletedAirmenIds: deletedAirmenKeys,
           assignmentDocIds: [...Array.from(assignToPushMap.keys()), ...Array.from(assignToDelMap.keys())],
           historyIds: Object.keys(pending.history || {}),
           userIds: userDocIdsToClear,
@@ -3151,36 +3449,51 @@ export class LocalDatabaseEngine {
       if (!Array.isArray(matrix)) return false;
 
       const nowIso = new Date().toISOString();
-      window.localStorage.setItem('baf_official_duty_matrix_v4', JSON.stringify(matrix));
+      const matrixJson = JSON.stringify(matrix);
+      window.localStorage.setItem('baf_official_duty_matrix_v4', matrixJson);
       window.localStorage.setItem('baf_matrix_last_modified', String(Date.now()));
 
+      const historyStorageKey = getOfficeScopedStorageKey('baf_duty_ratio_history_v1');
+      const historyRaw = window.localStorage.getItem(historyStorageKey);
+      const pendingKeys = ['baf_official_duty_matrix_v4'];
+      const settingsMap: Record<string, { value: string; updatedAt: string }> = {
+        baf_official_duty_matrix_v4: {
+          value: matrixJson,
+          updatedAt: nowIso,
+        },
+      };
+
+      lastSyncedSettingsMap.set('baf_official_duty_matrix_v4', matrixJson);
+      if (historyRaw) {
+        settingsMap.baf_duty_ratio_history_v1 = {
+          value: historyRaw,
+          updatedAt: nowIso,
+        };
+        pendingKeys.push('baf_duty_ratio_history_v1');
+        lastSyncedSettingsMap.set('baf_duty_ratio_history_v1', historyRaw);
+      }
+
       recordPendingDeltas({
-        settingKeys: ['baf_official_duty_matrix_v4'],
+        settingKeys: pendingKeys,
       });
-      lastSyncedSettingsMap.set('baf_official_duty_matrix_v4', JSON.stringify(matrix));
 
       if (!isFirebaseConfigured || isFirestoreQuotaExceeded() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
         return true;
       }
 
       const { writtenOps } = await pushBundlesToFirebase({
-        settingsMap: {
-          baf_official_duty_matrix_v4: {
-            value: JSON.stringify(matrix),
-            updatedAt: nowIso,
-          },
-        },
+        settingsMap,
         mergeExistingSettings: true,
         reason: 'duty_matrix_update',
       });
 
       if (writtenOps > 0) {
-        lastSyncedMatrixRaw = JSON.stringify(matrix);
-        clearPendingDeltas({ settingKeys: ['baf_official_duty_matrix_v4'] });
+        lastSyncedMatrixRaw = matrixJson;
+        clearPendingDeltas({ settingKeys: pendingKeys });
         await publishSyncManifest(['app_settings'], 'duty_matrix_update', this.getManifestExtraMeta(this.db));
         window.localStorage.removeItem('baf_pending_sync');
         emitSyncProgress(100, 'Duty Matrix synced to Firebase');
-        addSyncLog({ timestamp: nowIso, type: 'PUSH', status: 'SUCCESS', message: 'Duty Matrix synced to Firebase Firestore.' });
+        addSyncLog({ timestamp: nowIso, type: 'PUSH', status: 'SUCCESS', message: 'Duty Matrix & History synced to Firebase Firestore.' });
       }
       return true;
     } catch (err: any) {
@@ -3338,6 +3651,8 @@ export class LocalDatabaseEngine {
             let reconciled = false;
             if (!isDefault155) {
               reconciled = this.reconcileCustomOfficeAirmenAndUsers(db, false);
+            } else {
+              reconciled = this.recoverMissingNominalRollAirmenFromActiveProfiles(db);
             }
 
             // If duplicates or corrupted entries were purged or custom office airmen reconciled, immediately save the clean DB
@@ -3477,6 +3792,131 @@ export class LocalDatabaseEngine {
       airmanName,
       description
     });
+  }
+
+  private wasAirmanDeletedMoreRecentlyInHistory(
+    bdDigits: string,
+    compareIso?: string,
+    extraHistory?: any[]
+  ): boolean {
+    if (!bdDigits) return false;
+    const compareMs = this.parseTimeMs(compareIso);
+    const historyPool = [...(this.db?.activityHistory || []), ...(extraHistory || [])];
+    let latestDelMs = 0;
+    let latestRestoreMs = 0;
+    for (const h of historyPool) {
+      if (!h) continue;
+      const hBd = String(h.airmanId || '').replace(/\D/g, '').trim();
+      if (hBd !== bdDigits) continue;
+      const desc = String(h.description || h.notes || '').toLowerCase();
+      const ts = this.parseTimeMs(h.timestamp || h.updatedAt);
+      if (desc.includes('permanently deleted') || desc.includes('posted out') || desc.includes('marked inactive')) {
+        if (ts > latestDelMs) latestDelMs = ts;
+      } else if (desc.includes('added new airman') || desc.includes('reactivated')) {
+        if (ts > latestRestoreMs) latestRestoreMs = ts;
+      }
+    }
+    if (latestDelMs === 0) return false;
+    if (latestRestoreMs > latestDelMs) return false;
+    return compareMs === 0 || latestDelMs > compareMs;
+  }
+
+  private recoverMissingNominalRollAirmenFromActiveProfiles(
+    targetDb: LocalStorageDB,
+    deletedTombstonesSet?: Set<string>
+  ): boolean {
+    if (!targetDb || !isDefault155UasuOffice()) return false;
+    if (!Array.isArray(targetDb.detailedUsers) || targetDb.detailedUsers.length === 0) return false;
+
+    const existingDigits = new Set<string>();
+    (targetDb.airmen || []).forEach((a: any) => {
+      const d = String(a?.bdNo || a?.id || '').replace(/\D/g, '').trim();
+      if (d) existingDigits.add(d);
+    });
+
+    const pendingDeletedAirmen = getPendingDeltaQueue().deletedAirmen || {};
+    const activeAssignedDigits = new Set<string>();
+    Object.values(targetDb.assignments || {}).forEach((monthList: any) => {
+      if (!Array.isArray(monthList)) return;
+      monthList.forEach((asn: any) => {
+        if (!asn || asn.isDeleted) return;
+        const d = String(asn.airmanId || '').replace(/\D/g, '').trim();
+        if (d) activeAssignedDigits.add(d);
+      });
+    });
+
+    const UNIT_FLIGHTS = new Set(['Mechanics', 'Avionics', 'GCS', 'Admin']);
+    let changed = false;
+
+    for (const u of targetDb.detailedUsers) {
+      if (!u || typeof u !== 'object') continue;
+      if (u.status !== 'ACTIVE' || u.remarks === '__DELETED__' || u.isProtected === true || u.role === 'master_owner') {
+        continue;
+      }
+      const isNominalProfile =
+        u.remarks === 'Auto-synced from Nominal Roll' || u.detailedBy === 'System Auto Sync';
+      if (!isNominalProfile) continue;
+
+      const digits = String(u.bdNo || u.userId || u.airmanId || '').replace(/\D/g, '').trim();
+      if (!digits || digits === '48456' || digits === '53539919' || existingDigits.has(digits)) continue;
+
+      if (
+        deletedTombstonesSet?.has(digits) ||
+        pendingDeletedAirmen[digits] ||
+        pendingDeletedAirmen[`BD_${digits}`]
+      ) {
+        continue;
+      }
+
+      if (this.wasAirmanDeletedMoreRecentlyInHistory(digits, u.updatedAt || u.detailedAt, targetDb.activityHistory)) {
+        continue;
+      }
+
+      const flightCandidate = String(u.flightName || '').trim();
+      const hasUnitFlight = UNIT_FLIGHTS.has(flightCandidate);
+      const hasDutyRecords = activeAssignedDigits.has(digits);
+      if (!hasUnitFlight && !hasDutyRecords) continue;
+
+      const maxSerNo = (targetDb.airmen || []).reduce((m, a) => Math.max(m, Number(a?.serNo) || 0), 0);
+      const shortName = String(u.name || u.surname || u.fullName || 'Airman').trim();
+      const fullName = String(u.fullName || u.name || shortName).trim();
+      const rank = (String(u.rank || 'LAC').trim() || 'LAC') as Airman['rank'];
+      const flight = (hasUnitFlight ? flightCandidate : 'Admin') as FlightName;
+
+      const recovered: Airman = enrichAirmanWithInitialBaseline(
+        {
+          id: `BD/${digits}`,
+          serNo: maxSerNo + 1,
+          seniority: (targetDb.airmen || []).length + 1,
+          code: `${rank}-${shortName.replace(/[^a-zA-Z]/g, '').slice(0, 3).toUpperCase() || 'AIR'}`,
+          bdNo: `BD/${digits}`,
+          rank,
+          fullName,
+          name: shortName,
+          trade: String(u.trade || 'E&I Fitt').trim(),
+          addressBlock: String(u.addressBlock || u.presentAddress || "Airmen's Mess").trim(),
+          permanentAddress: String(u.permanentAddress || '').trim(),
+          bloodGroup: String(u.bloodGroup || '').trim(),
+          mobileNo: String(u.mobileNo || u.contactNo || '').trim(),
+          email: u.email || undefined,
+          flightName: flight,
+          dateJoined: u.dateJoined || '',
+          remarks: 'Recovered from Active Nominal Profile',
+          active: true,
+          updatedAt: u.updatedAt || u.detailedAt || new Date().toISOString(),
+        },
+        true
+      );
+
+      targetDb.airmen.push(recovered);
+      existingDigits.add(digits);
+      changed = true;
+    }
+
+    if (changed) {
+      targetDb.airmen = normalizeAirmenSeniority(targetDb.airmen);
+    }
+    return changed;
   }
 
   public reconcileCustomOfficeAirmenAndUsers(
@@ -3868,6 +4308,7 @@ export class LocalDatabaseEngine {
       leaveReason: data.leaveReason || '',
       email: data.email || undefined,
       active: data.active !== undefined ? data.active : true,
+      updatedAt: new Date().toISOString(),
     };
 
     this.db.airmen.push(newAirman);
@@ -3878,7 +4319,8 @@ export class LocalDatabaseEngine {
       this.db.airmen = normalizeAirmenSeniority(this.db.airmen);
     }
     this.logSystemAction(newAirman.id, `${newAirman.rank} ${newAirman.name}`, 'Added new airman to Nominal Roll');
-    this.saveToStorage();
+    this.saveToStorage(this.db, true, false);
+    void this.saveToFirebase(this.db, true);
     registerUsersInGlobalOfficeDirectory([newAirman as any]);
     updateOfficeTelemetryUserCount(this.getAirmen().length).catch(() => {});
 

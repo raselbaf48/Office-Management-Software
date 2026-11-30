@@ -61,6 +61,7 @@ export interface Airman {
   status?: string;
   medicalCategory?: string;
   basicCategory?: string;
+  updatedAt?: string;
 }
 
 export interface DutyTypeInfo {

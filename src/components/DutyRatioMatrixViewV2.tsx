@@ -130,14 +130,8 @@ const resolveInitialApplyDate = (): string => {
   const todayISO = getTodayLocalISOStr();
   const history = getDutyRatioHistory();
   const saved = localStorage.getItem('baf_duty_distribution_target_date');
-  if (saved && saved <= todayISO) {
-    if (history.some((v) => v.applyFromDate === saved)) {
-      return saved;
-    }
-    const verForSaved = getDutyRatioVersionForDate(saved);
-    if (verForSaved?.applyFromDate) {
-      return verForSaved.applyFromDate;
-    }
+  if (saved && saved > todayISO && history.some((v) => v.applyFromDate === saved)) {
+    return saved;
   }
   const activeTodayVer = getDutyRatioVersionForDate(todayISO);
   if (activeTodayVer?.applyFromDate) {
@@ -159,6 +153,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
 
   const [savedApplyDate, setSavedApplyDate] = useState<string>(() => initialApplyDate);
   const [targetDate, setTargetDate] = useState<string>(() => initialUnsavedDraft?.targetDate || initialApplyDate);
+  const [hasExplicitApplyDateChoice, setHasExplicitApplyDateChoice] = useState<boolean>(false);
   const [applyDateGuardMsg, setApplyDateGuardMsg] = useState<string | null>(null);
   const [restoredDraftNotice, setRestoredDraftNotice] = useState<boolean>(() => Boolean(initialUnsavedDraft));
 
@@ -287,9 +282,28 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
   const [historyRevision, setHistoryRevision] = useState<number>(0);
 
   useEffect(() => {
-    const bumpHistory = () => setHistoryRevision((r) => r + 1);
-    window.addEventListener('baf_duty_ratio_history_updated', bumpHistory);
-    return () => window.removeEventListener('baf_duty_ratio_history_updated', bumpHistory);
+    const syncFromExternalUpdate = (e: any) => {
+      setHistoryRevision((r) => r + 1);
+      const source = e?.detail?.source;
+      if ((source === 'firebase' || source === 'server') && !draftSnapshotRef.current.hasUnsavedChanges) {
+        const nextApplyDate = resolveInitialApplyDate();
+        const ver = getDutyRatioVersionForDate(nextApplyDate);
+        const loadedMatrix = cloneDutyMatrix(
+          (ver && ver.matrix && ver.matrix.length > 0) ? ver.matrix : getStoredDutyMatrix(nextApplyDate)
+        );
+        setTargetDate(nextApplyDate);
+        setSavedApplyDate(nextApplyDate);
+        setHasExplicitApplyDateChoice(false);
+        setMatrix(loadedMatrix);
+        setSavedMatrixJson(JSON.stringify(loadedMatrix));
+      }
+    };
+    window.addEventListener('baf_duty_ratio_history_updated', syncFromExternalUpdate);
+    window.addEventListener('baf_duty_ratio_updated', syncFromExternalUpdate);
+    return () => {
+      window.removeEventListener('baf_duty_ratio_history_updated', syncFromExternalUpdate);
+      window.removeEventListener('baf_duty_ratio_updated', syncFromExternalUpdate);
+    };
   }, []);
 
   // Track whether Duty / Flight / Trade-wise duties themselves changed
@@ -301,6 +315,16 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
       return JSON.stringify(matrix) !== savedMatrixJson;
     }
   }, [matrix, savedMatrixJson]);
+
+  useEffect(() => {
+    const todayISO = getTodayLocalISOStr();
+    if (hasDutyRatioChanges && !hasExplicitApplyDateChoice && targetDate === savedApplyDate && savedApplyDate < todayISO) {
+      setTargetDate(todayISO);
+      setApplyDateGuardMsg(
+        `পূর্বের তারিখ (${formatShortDate(savedApplyDate)})-এর Duty Ratio অপরিবর্তিত রাখতে Apply From স্বয়ংক্রিয়ভাবে আজ (${formatShortDate(todayISO)}) সেট করা হয়েছে। Save & Apply চাপলে কেবল আজ থেকে নতুন Ratio কার্যকর হবে।`
+      );
+    }
+  }, [hasDutyRatioChanges, hasExplicitApplyDateChoice, targetDate, savedApplyDate]);
 
   // Keep localStorage aligned with persisted Apply Date (never write un-saved date changes)
   useEffect(() => {
@@ -423,6 +447,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
 
     // When Duty / Flight / Trade-wise duty HAS changed, allow setting the new Apply Date without losing pending edits
     if (hasDutyRatioChanges) {
+      setHasExplicitApplyDateChoice(true);
       setApplyDateGuardMsg(null);
       setTargetDate(nextDate);
       return;
@@ -434,6 +459,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
         setUnsavedPromptAction({ type: 'CHANGE_DATE', nextDate });
         return;
       }
+      setHasExplicitApplyDateChoice(false);
       setApplyDateGuardMsg(null);
       setTargetDate(nextDate);
       setSavedApplyDate(nextDate);
@@ -442,6 +468,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
     }
 
     // User selected a brand-new Apply From date before editing ratios: keep it staged so they can edit & Save & Apply
+    setHasExplicitApplyDateChoice(true);
     setTargetDate(nextDate);
     setApplyDateGuardMsg(
       `Apply From: ${formatShortDate(nextDate)} নির্বাচিত হয়েছে — এখন Duty Ratio পরিবর্তন করে Save & Apply চাপলে কেবল ${formatShortDate(nextDate)} থেকে নতুন Ratio কার্যকর হবে (তার আগের দিন পর্যন্ত পূর্বের Ratio অপরিবর্তিত থাকবে)।`
@@ -723,7 +750,12 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
   };
 
   const handleSave = () => {
-    const effectiveApplyDate = hasDutyRatioChanges ? targetDate : savedApplyDate;
+    const todayISO = getTodayLocalISOStr();
+    let effectiveApplyDate = hasDutyRatioChanges ? targetDate : savedApplyDate;
+    if (hasDutyRatioChanges && effectiveApplyDate === savedApplyDate && savedApplyDate < todayISO && !hasExplicitApplyDateChoice) {
+      effectiveApplyDate = todayISO;
+      setTargetDate(todayISO);
+    }
 
     // 1. Persist disposals & manpower if edited
     const valStr = JSON.stringify(draftDisposals);
@@ -755,14 +787,9 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
         notes: `Saved for Apply From: ${effectiveApplyDate}`,
       });
       setSavedApplyDate(effectiveApplyDate);
+      setHasExplicitApplyDateChoice(false);
       setApplyDateGuardMsg(null);
       localStorage.setItem('baf_duty_distribution_target_date', effectiveApplyDate);
-      if (isDefault155UasuOffice()) {
-        const histRaw = localStorage.getItem('baf_duty_ratio_history_v1');
-        if (histRaw) {
-          localDb.syncSettingToCloud('baf_duty_ratio_history_v1', histRaw).catch(() => {});
-        }
-      }
       pushDutyListToCloud(matrix, { targetDate: effectiveApplyDate, skipLocalSave: true }).catch((err) =>
         console.warn('[DutyRatioMatrixViewV2] Cloud sync error:', err)
       );
@@ -775,6 +802,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
         );
         setTimeout(() => setApplyDateGuardMsg(null), 4500);
       }
+      setHasExplicitApplyDateChoice(false);
       localStorage.setItem('baf_duty_distribution_target_date', savedApplyDate);
       if (JSON.stringify(matrix) !== savedMatrixJson) {
         saveDutyMatrix(matrix, { targetDate: savedApplyDate });
@@ -803,6 +831,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
       setMatrix(JSON.parse(savedMatrixJson));
       setDraftDisposals(JSON.parse(savedDisposalsJson));
       setTargetDate(savedApplyDate);
+      setHasExplicitApplyDateChoice(false);
       setApplyDateGuardMsg(null);
       setRestoredDraftNotice(false);
       window.localStorage.removeItem(getOfficeScopedStorageKey(DUTY_RATIO_UNSAVED_DRAFT_KEY));
@@ -2576,6 +2605,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
         targetDate={targetDate}
         currentMatrix={matrix}
         onSelectVersion={(selected) => {
+          setHasExplicitApplyDateChoice(false);
           setApplyDateGuardMsg(null);
           setTargetDate(selected.applyFromDate);
           setSavedApplyDate(selected.applyFromDate);
@@ -2632,6 +2662,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
                   if (action.type === 'NAVIGATE_TAB') {
                     onConfirmNavigate?.(action.targetTab);
                   } else if (action.type === 'CHANGE_DATE') {
+                    setHasExplicitApplyDateChoice(false);
                     setTargetDate(action.nextDate);
                     setSavedApplyDate(action.nextDate);
                     loadMatrixForDate(action.nextDate);
@@ -2650,6 +2681,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
                   if (action.type === 'NAVIGATE_TAB') {
                     onConfirmNavigate?.(action.targetTab);
                   } else if (action.type === 'CHANGE_DATE') {
+                    setHasExplicitApplyDateChoice(false);
                     setTargetDate(action.nextDate);
                     setSavedApplyDate(action.nextDate);
                     loadMatrixForDate(action.nextDate);
