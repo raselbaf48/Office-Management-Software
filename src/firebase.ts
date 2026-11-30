@@ -225,9 +225,10 @@ export const DEFAULT_BAF_LOGO = '/baf-logo.png';
 export const DEFAULT_APP_LOGO = '/office-management-logo.png?v=26';
 export const DEFAULT_APP_TITLE = 'Office Management Application';
 
-// Display name for the default office: the unit name "155 UASU BAF" was removed
-// from the app's public branding at the owner's request (2026-11-30). The internal
-// office code '155-UASU' is unchanged, so existing cloud data stays linked.
+// Public-link fallback name: the unit name "155 UASU BAF" was removed from the
+// app's public link/title branding at the owner's request (2026-11-30). Inside the
+// app, the logged-in office's own name is shown (see getActiveOfficeIdentity).
+// The internal office code '155-UASU' is unchanged, so cloud data stays linked.
 export const DEFAULT_OFFICE_DISPLAY_NAME = 'Office Management';
 export function sanitizeDefaultOfficeDisplayName(name?: string | null): string {
   const n = String(name || '').trim();
@@ -1089,7 +1090,9 @@ export function getActiveOfficeIdentity(): {
   }
 
   return {
-    officeName: sanitizeDefaultOfficeDisplayName(profileOverride?.officeName),
+    officeName:
+      (profileOverride?.officeName && String(profileOverride.officeName).trim()) ||
+      '155 UASU BAF',
     officeLogo: normalizeOfficeLogoUrl(
       profileOverride?.officeLogo && String(profileOverride.officeLogo).trim(),
       true
@@ -3683,7 +3686,7 @@ function getDefault155OfficeProfile(): OfficeProfileData {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
         return {
-          officeName: sanitizeDefaultOfficeDisplayName(parsed.officeName),
+          officeName: String(parsed.officeName || '155 UASU BAF').trim() || '155 UASU BAF',
           officeLogo: normalizeOfficeLogoUrl(parsed.officeLogo, true),
           officeSlogan:
             String(parsed.officeSlogan || 'Intel • Surveillance • Strike').trim() ||
@@ -3694,7 +3697,7 @@ function getDefault155OfficeProfile(): OfficeProfileData {
     }
   } catch {}
   return {
-    officeName: DEFAULT_OFFICE_DISPLAY_NAME,
+    officeName: '155 UASU BAF',
     officeLogo: '/155-uasu-baf-logo.png',
     officeSlogan: 'Intel • Surveillance • Strike',
     officeBase: 'BAF BASE ZHR',

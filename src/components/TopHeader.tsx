@@ -159,7 +159,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     }
   };
 
-  const { category, title } = getTabTitle(activeTab);
+  const { title } = getTabTitle(activeTab);
 
   return (
     <header className="sticky top-0 z-30 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-3 transition-colors print:hidden">
@@ -183,14 +183,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 exit={{ opacity: 0, x: 12 }}
                 transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
               >
-                <div className="flex items-center space-x-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
-                  <span>{category}</span>
-                  <span>•</span>
-                  <span>{officeIdentity.officeName}</span>
+                <div className="flex items-center space-x-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider min-w-0">
+                  <span className="truncate">{officeIdentity.officeName}</span>
                   {officeIdentity.officeBase && (
                     <>
-                      <span className="hidden sm:inline">•</span>
-                      <span className="hidden sm:inline text-slate-500 dark:text-slate-400">{officeIdentity.officeBase}</span>
+                      <span className="hidden sm:inline shrink-0">•</span>
+                      <span className="hidden sm:inline text-slate-500 dark:text-slate-400 truncate">{officeIdentity.officeBase}</span>
                     </>
                   )}
                 </div>
