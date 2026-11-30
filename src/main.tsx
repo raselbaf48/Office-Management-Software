@@ -65,8 +65,12 @@ class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState>
   }
 
   handleReset = () => {
-    localStorage.clear();
-    sessionStorage.clear();
+    // Safe restart: only session (temporary) state is cleared. localStorage is
+    // intentionally preserved — it holds the app's local database and the
+    // pending cloud-sync queue, so clearing it would destroy unsynced data.
+    try {
+      sessionStorage.clear();
+    } catch {}
     window.location.reload();
   };
 
@@ -79,11 +83,11 @@ class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState>
               !
             </div>
             <h2 className="text-xl font-bold tracking-wide">Office Management Application</h2>
-            <div className="text-left bg-slate-950/80 p-3 rounded-lg border border-slate-800 text-xs font-mono text-rose-300 max-h-36 overflow-y-auto break-all">
-              {this.state.error?.stack || this.state.error?.message || 'Unknown render exception'}
-            </div>
+            <p className="text-sm text-slate-300">
+              দুঃখিত, অ্যাপে একটি সমস্যা হয়েছে। (Something went wrong.)
+            </p>
             <p className="text-xs text-slate-400">
-              You can reload the application or reset local cache to restore standard operations.
+              নিচের বোতামে অ্যাপটি আবার চালু করুন — আপনার সব ডেটা ও pending sync নিরাপদে থাকবে, কিছুই মুছবে না।
             </p>
             <div className="pt-2 flex flex-col gap-2">
               <button
@@ -98,7 +102,7 @@ class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState>
                 onClick={this.handleReset}
                 className="w-full py-2 px-4 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-lg transition-colors cursor-pointer"
               >
-                Clear Local Cache & Restart
+                Safe Restart (ডেটা মুছবে না)
               </button>
             </div>
           </div>
