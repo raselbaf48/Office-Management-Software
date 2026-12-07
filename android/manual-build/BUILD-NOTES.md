@@ -1,7 +1,7 @@
 # Office Management Android — manual build notes
 
 - App: `baf.officemanagement.app`, label "Office Management"
-- Current release: **versionCode 1 / versionName 1.0** (`OfficeManagement-v10.apk`,
+- Current release: **versionCode 2 / versionName 1.1** (`OfficeManagement-v11.apk`,
   copy at `~/workspace/OfficeManagement.apk`)
 - Shell: Capacitor 7.6.11, loads live site `https://office-management-app.pages.dev`
   (`server.url` in `capacitor.config.json`); web deploys act as in-app updates.
@@ -61,3 +61,25 @@ resource-link step runs through Gradle; the rest is manual.
 - apksigner: v1+v2+v3 true, 1 signer (CN=Android Debug)
 - `resources.arsc` compress_type 0 (Stored); manifest autoVerify host
   `office-management-app.pages.dev`, `.UpdateReceiver` declared
+
+## v1.1 (2026-12-07) — launcher identity fix
+
+- versionCode 2 / versionName 1.1, `OfficeManagement-v11.apk`,
+  size 6,346,547 bytes, MD5 `0710f759fec526bb15694e9e7bf4de68`,
+  same keystore/cert as v1.0.
+- Generic launcher icon: BAF crest on white background (all densities,
+  round + adaptive `mipmap-anydpi-v26`, `ic_launcher_background` = #FFFFFF).
+- Dynamic launcher identity via activity-alias: `.MainActivity` no longer
+  has MAIN/LAUNCHER (autoVerify VIEW kept); `.LauncherGeneric` (enabled,
+  "Office Management", white crest) and `.Launcher155` (disabled,
+  "155 UASU BAF", shield on navy #0A1A3A) both target `.MainActivity`.
+  Bridge method `setLauncherOffice("155")` swaps the enabled alias
+  (PackageManager + DONT_KILL_APP); any other value restores generic.
+  Web app must call it after office selection/login.
+- Verified: badging v2/1.1, apksigner v1+v2+v3, cert matches v1.0,
+  `resources.arsc` Stored, dex class-def diff vs v1.0 = 5082/5082,
+  0 missing / 0 extra, both aliases in manifest with correct enabled
+  flags, generic icon corner pixel white.
+- Build note: use build-tools **35.0.0** d8 with `--lib android.jar`
+  (34.0.0 d8 NPEs on appcompat-resources); set TMPDIR under manual-build
+  if /tmp is full.

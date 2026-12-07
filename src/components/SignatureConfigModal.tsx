@@ -161,17 +161,17 @@ export const SignatureConfigModal: React.FC<SignatureConfigModalProps> = ({
     const cleanPrepared = {
       ...prepared,
       name: prepared.name.toUpperCase().trim(),
-      unit: prepared.unit.trim() || activeUnit,
+      unit: activeUnit,
     };
     const cleanChecked = {
       ...checked,
       name: checked.name.toUpperCase().trim(),
-      unit: checked.unit.trim() || activeUnit,
+      unit: activeUnit,
     };
     const cleanAuthorized = {
       ...authorized,
       name: authorized.name.toUpperCase().trim(),
-      unit: authorized.unit.trim() || activeUnit,
+      unit: activeUnit,
     };
 
     savePreparedBy(cleanPrepared);
@@ -193,14 +193,14 @@ export const SignatureConfigModal: React.FC<SignatureConfigModalProps> = ({
 
   const handleResetDefaults = () => {
     if (activeTab === 'PREPARED_BY') {
-      setPrepared(DEFAULT_PREPARED_BY);
-      savePreparedBy(DEFAULT_PREPARED_BY);
+      setPrepared(getOfficeDefaultPreparedBy());
+      savePreparedBy(getOfficeDefaultPreparedBy());
     } else if (activeTab === 'CHECKED_BY') {
-      setChecked(DEFAULT_CHECKED_BY);
-      saveCheckedBy(DEFAULT_CHECKED_BY);
+      setChecked(getOfficeDefaultCheckedBy());
+      saveCheckedBy(getOfficeDefaultCheckedBy());
     } else {
-      setAuthorized(DEFAULT_AUTHORIZED_BY);
-      saveAuthorizedBy(DEFAULT_AUTHORIZED_BY);
+      setAuthorized(getOfficeDefaultAuthorizedBy());
+      saveAuthorizedBy(getOfficeDefaultAuthorizedBy());
     }
     setSavedSuccess('Reset to official default.');
   };
@@ -555,12 +555,12 @@ export const SignatureConfigModal: React.FC<SignatureConfigModalProps> = ({
                 </div>
                 <div className="text-[10px] font-bold">{prepared.rank || 'RANK'}</div>
                 <div className="text-[10px] font-normal">{prepared.designation || 'Designation'}</div>
-                <div className="text-[9px] text-slate-500">{prepared.unit || getActiveOfficeIdentity().officeName}</div>
+                <div className="text-[9px] text-slate-500">{getActiveOfficeIdentity().officeName}</div>
               </div>
             </div>
 
             {/* Middle Preview (Checked By) */}
-            <div className="text-center justify-self-center min-w-[130px]">
+            <div className="text-left justify-self-center min-w-[130px]">
               {checked.signDigitally ? (
                 <div className="h-10 flex flex-col items-center justify-end pb-1 font-serif italic text-xs text-emerald-800 dark:text-emerald-300 select-none">
                   <span>{checked.digitalSignatureText || checked.name}</span>
@@ -579,7 +579,7 @@ export const SignatureConfigModal: React.FC<SignatureConfigModalProps> = ({
                 </div>
                 <div className="text-[10px] font-bold">{checked.rank || 'RANK'}</div>
                 <div className="text-[10px] font-normal">{checked.designation || 'Checked By'}</div>
-                <div className="text-[9px] text-slate-500">{checked.unit || getActiveOfficeIdentity().officeName}</div>
+                <div className="text-[9px] text-slate-500">{getActiveOfficeIdentity().officeName}</div>
               </div>
             </div>
 
@@ -603,7 +603,7 @@ export const SignatureConfigModal: React.FC<SignatureConfigModalProps> = ({
                 </div>
                 <div className="text-[10px] font-bold">{authorized.rank || 'RANK'}</div>
                 <div className="text-[10px] font-normal">{authorized.designation || 'Designation'}</div>
-                <div className="text-[9px] text-slate-500">{authorized.unit || getActiveOfficeIdentity().officeName}</div>
+                <div className="text-[9px] text-slate-500">{getActiveOfficeIdentity().officeName}</div>
               </div>
             </div>
           </div>

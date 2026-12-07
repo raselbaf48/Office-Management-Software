@@ -2175,12 +2175,12 @@ export const PrintableParadeStateModal: React.FC<PrintableParadeStateModalProps>
  <div className="text-xs uppercase font-black">{preparedBy.name}</div>
  <div className="text-[11px] font-normal">{preparedBy.rank}</div>
  <div className="text-[11px] font-normal">{preparedBy.designation}</div>
- <div className="text-[10px] uppercase font-bold">{preparedBy.unit || getActiveOfficeIdentity().officeName}</div>
+ <div className="text-[10px] uppercase font-bold">{getActiveOfficeIdentity().officeName}</div>
  </div>
  </div>
 
  {/* MIDDLE SIGNATURE BLOCK (Checked By) */}
- <div className="text-center justify-self-center font-bold min-w-[210px]">
+ <div className="text-left justify-self-center font-bold min-w-[210px]">
  {checkedBy.signDigitally && (
  <div className="mb-1 text-center font-serif italic text-xs text-slate-900 dark:text-white select-none">
  <span className="font-bold underline">
@@ -2195,7 +2195,7 @@ export const PrintableParadeStateModal: React.FC<PrintableParadeStateModalProps>
  <div className="text-xs uppercase font-black">{checkedBy.name}</div>
  <div className="text-[11px] font-normal">{checkedBy.rank}</div>
  <div className="text-[11px] font-normal">{checkedBy.designation}</div>
- <div className="text-[10px] uppercase font-bold">{checkedBy.unit || getActiveOfficeIdentity().officeName}</div>
+ <div className="text-[10px] uppercase font-bold">{getActiveOfficeIdentity().officeName}</div>
  </div>
  </div>
 
@@ -2215,7 +2215,7 @@ export const PrintableParadeStateModal: React.FC<PrintableParadeStateModalProps>
  <div className="text-xs uppercase font-black">{authorizedBy.name}</div>
  <div className="text-[11px] font-normal">{authorizedBy.rank}</div>
  <div className="text-[11px] font-normal">{authorizedBy.designation}</div>
- <div className="text-[10px] uppercase font-bold">{authorizedBy.unit || getActiveOfficeIdentity().officeName}</div>
+ <div className="text-[10px] uppercase font-bold">{getActiveOfficeIdentity().officeName}</div>
                   </div>
                 </div>
               </div>

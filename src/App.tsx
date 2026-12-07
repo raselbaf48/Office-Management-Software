@@ -125,7 +125,7 @@ import {
   isFirestoreQuotaExceeded,
 } from './firebase';
 import { setLastUsedPortal } from './services/portalPreferenceService';
-import { getNativeBridge } from './utils/nativeBridge';
+import { getNativeBridge, setNativeLauncherOffice } from './utils/nativeBridge';
 import { initGoogleDriveAuth } from './services/googleDriveService';
 
 const INACTIVITY_AUTO_LOGOUT_MS = 10 * 60 * 1000; // 10 minutes continuous minimize or inactivity
@@ -149,7 +149,11 @@ export default function App() {
   useEffect(() => {
     if (userSession) {
       const activeId = getActiveOfficeIdentity();
+      setOfficeIdentity((prev) =>
+        prev.officeName === activeId.officeName && prev.officeLogo === activeId.officeLogo ? prev : activeId
+      );
       syncBrowserTabIdentity(activeId.officeName, activeId.officeLogo, activeId.officeBase);
+      setNativeLauncherOffice(isDefault155UasuOffice() ? '155' : 'generic');
     } else {
       syncBrowserTabIdentity('', '/office-management-logo.png?v=26', '');
     }
@@ -1299,7 +1303,11 @@ export default function App() {
         <footer className="border-t border-slate-200 dark:border-slate-800/80 py-2 sm:py-2.5 bg-white dark:bg-slate-900 text-center text-xs text-slate-600 dark:text-slate-400 mt-auto print:hidden">
           <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-1.5 sm:gap-3">
             <div className="flex items-center space-x-2">
-              <Logo155UASU className="h-6 w-6 sm:h-7 sm:w-7 shrink-0" />
+              {officeIdentity.officeLogo ? (
+                <img src={officeIdentity.officeLogo} alt="" className="h-6 w-6 sm:h-7 sm:w-7 shrink-0 object-contain" />
+              ) : (
+                <Logo155UASU className="h-6 w-6 sm:h-7 sm:w-7 shrink-0" />
+              )}
               <span className="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-200">
                 {officeIdentity.officeName} • Office Management System
               </span>

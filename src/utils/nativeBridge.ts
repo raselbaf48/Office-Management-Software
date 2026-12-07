@@ -21,6 +21,7 @@ export interface NativeDownloaderBridge {
   getVersionName?: () => string;
   downloadUpdate?: (apkUrl: string) => void;
   getDistributionChannel?: () => string;
+  setLauncherOffice?: (office: string) => void;
 }
 
 export function getNativeBridge(): NativeDownloaderBridge | null {
@@ -180,4 +181,17 @@ function anchorDownload(blob: Blob, filename: string): void {
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+/**
+ * Tell the Android shell which office is active so the launcher icon/name
+ * can match it (activity-alias switch): '155' → "155 UASU BAF" shield,
+ * anything else → generic "Office Management" crest. No-op on web/old APK.
+ */
+export function setNativeLauncherOffice(officeCode: string): void {
+  try {
+    getNativeBridge()?.setLauncherOffice?.(officeCode);
+  } catch {
+    /* old shell without the method */
+  }
 }

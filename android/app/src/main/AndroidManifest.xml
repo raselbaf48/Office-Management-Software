@@ -18,11 +18,6 @@
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
 
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-
             <!-- Verified app link: lets the website detect the installed
                  app (getInstalledRelatedApps) and lets site links open
                  the app directly. Verified via assetlinks.json. -->
@@ -34,6 +29,38 @@
             </intent-filter>
 
         </activity>
+
+        <!-- Dynamic launcher identity: the web app calls the bridge method
+             setLauncherOffice("155") after the user selects the 155 UASU BAF
+             office, swapping the home-screen name/icon to that office;
+             any other office restores the generic identity. -->
+        <activity-alias
+            android:name=".LauncherGeneric"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="Office Management"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Launcher155"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_155"
+            android:label="155 UASU BAF"
+            android:roundIcon="@mipmap/ic_launcher_155_round"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- Wakes the app when an in-app update download finishes, even
              if the app process was closed meanwhile, so the installer

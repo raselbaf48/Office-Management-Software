@@ -7,6 +7,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -47,6 +48,11 @@ import java.io.OutputStream;
  *       Downloads the new APK with the system DownloadManager (progress
  *       shows in the notification bar) and opens the installer when the
  *       download finishes — in-app version updates.
+ *
+ *   setLauncherOffice(office)
+ *       "155" switches the home-screen launcher name/icon to
+ *       "155 UASU BAF" (activity-alias .Launcher155); anything else
+ *       restores the generic "Office Management" identity.
  *
  *   getDistributionChannel()
  *       "play" for the Google Play build (Play updates the app itself,
@@ -204,6 +210,27 @@ public class MainActivity extends BridgeActivity {
                 return name != null ? name : "";
             } catch (Exception e) {
                 return "";
+            }
+        }
+
+        @JavascriptInterface
+        public void setLauncherOffice(String office) {
+            try {
+                boolean is155 = office != null && office.trim().equals("155");
+                PackageManager pm = getPackageManager();
+                pm.setComponentEnabledSetting(
+                    new ComponentName(getPackageName(), getPackageName() + ".Launcher155"),
+                    is155
+                        ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                        : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP);
+                pm.setComponentEnabledSetting(
+                    new ComponentName(getPackageName(), getPackageName() + ".LauncherGeneric"),
+                    is155
+                        ? PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                        : PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP);
+            } catch (Exception ignored) {
             }
         }
 
