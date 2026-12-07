@@ -850,7 +850,7 @@ export class LocalDatabaseEngine {
         if (!officeSuffix || !rawKey.endsWith(officeSuffix)) continue;
         const baseKey = rawKey.slice(0, -officeSuffix.length);
         if (!isSyncableSettingKey(baseKey)) continue;
-        const v = window.localStorage.getItem(baseKey);
+        const v = window.localStorage.getItem(rawKey);
         if (v !== null && v.length < 880000) {
           out[baseKey] = v;
         }
@@ -2594,7 +2594,8 @@ export class LocalDatabaseEngine {
           Object.entries(bRes.settingsMeta).forEach(([k, info]) => {
             if (!isSyncableSettingKey(k)) return;
             if (pendingQueue.settings[k]) return;
-            const prev = window.localStorage.getItem(k);
+            const localKey = getOfficeScopedStorageKey(k);
+            const prev = window.localStorage.getItem(localKey);
             let nextVal = info.valueStr;
             if (k === 'baf_duty_ratio_history_v1') {
               const mergeRes = this.mergeDutyRatioHistories(prev, info.valueStr, undefined, info.updatedAt);
@@ -2604,7 +2605,7 @@ export class LocalDatabaseEngine {
               }
             }
             if (prev !== nextVal) {
-              window.localStorage.setItem(k, nextVal);
+              window.localStorage.setItem(localKey, nextVal);
               lastSyncedSettingsMap.set(k, nextVal);
               settingsChanged = true;
             }
@@ -2730,7 +2731,8 @@ export class LocalDatabaseEngine {
           Object.entries(incSettings).forEach(([k, info]) => {
             if (!isSyncableSettingKey(k)) return;
             if (pendingQueue.settings[k]) return;
-            const prev = window.localStorage.getItem(k);
+            const localKey = getOfficeScopedStorageKey(k);
+            const prev = window.localStorage.getItem(localKey);
             let nextVal = info.valueStr;
             if (k === 'baf_duty_ratio_history_v1') {
               const mergeRes = this.mergeDutyRatioHistories(prev, info.valueStr, undefined, info.updatedAt);
@@ -2740,7 +2742,7 @@ export class LocalDatabaseEngine {
               }
             }
             if (prev !== nextVal) {
-              window.localStorage.setItem(k, nextVal);
+              window.localStorage.setItem(localKey, nextVal);
               lastSyncedSettingsMap.set(k, nextVal);
               settingsChanged = true;
             }

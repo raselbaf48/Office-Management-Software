@@ -107,6 +107,7 @@ export const GLOBAL_USER_OFFICE_MAP_KEY = 'baf_global_user_office_map_v1';
 export const PENDING_OFFICE_REQUESTS_KEY = 'baf_pending_office_requests_v1';
 
 export interface OfficeProfileData {
+  officeCode?: string;
   officeName: string;
   officeLogo: string;
   officeSlogan: string;
@@ -245,7 +246,7 @@ export function normalizeOfficeLogoUrl(rawLogo?: string, is155: boolean = false)
     return '/155-uasu-baf-logo.png?v=26';
   }
   if (s.includes('/baf-logo')) {
-    return DEFAULT_BAF_LOGO;
+    return is155 ? '/155-uasu-baf-logo.png?v=26' : DEFAULT_BAF_LOGO;
   }
   if (s.includes('office-management-logo') || s.includes('BAF Logo')) {
     return is155 ? '/155-uasu-baf-logo.png?v=26' : DEFAULT_BAF_LOGO;
@@ -1007,6 +1008,34 @@ export function getSavedOfficeProfileOverride(): Partial<OfficeProfileData> | nu
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
+    // Cross-office contamination guard: a profile saved/synced while another
+    // office was active must never rename/re-logo the current office.
+    const activeCode = is155
+      ? '155-UASU'
+      : String(
+          custom.officeCode ||
+            custom.firebaseConfig?.officeCode ||
+            generateOfficeCodeFromName(custom.officeName || 'Office')
+        )
+          .toUpperCase()
+          .trim();
+    const stampedCode = String(parsed.officeCode || '').toUpperCase().trim();
+    if (stampedCode && stampedCode !== activeCode) return null;
+    if (!stampedCode && parsed.officeName) {
+      // Legacy unstamped profile: if its name matches a DIFFERENT registered
+      // office, it leaked from that office's workspace — ignore it.
+      try {
+        const nameUpper = String(parsed.officeName).toUpperCase().trim();
+        const foreign = Object.values(getLocalMasterOfficesCache()).find(
+          (r) =>
+            String(r.officeName || '').toUpperCase().trim() === nameUpper &&
+            String(r.officeCode || r.firebaseConfig?.officeCode || '')
+              .toUpperCase()
+              .trim() !== activeCode
+        );
+        if (foreign) return null;
+      } catch {}
+    }
     return parsed;
   } catch {
     return null;
@@ -1122,6 +1151,7 @@ export function updateActiveOfficeProfile(profile: Partial<OfficeProfileData>): 
   const rawNextSlogan =
     profile.officeSlogan !== undefined ? profile.officeSlogan : current.officeSlogan;
   const nextProfile: OfficeProfileData = {
+    officeCode: current.officeCode,
     officeName: String(profile.officeName ?? current.officeName ?? DEFAULT_OFFICE_DISPLAY_NAME).trim() || DEFAULT_OFFICE_DISPLAY_NAME,
     officeLogo: String(profile.officeLogo ?? current.officeLogo ?? DEFAULT_BAF_LOGO).trim() || DEFAULT_BAF_LOGO,
     officeSlogan: sanitizeOfficeSlogan(rawNextSlogan, isDefault155),
