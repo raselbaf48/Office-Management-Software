@@ -1,5 +1,6 @@
 import XLSX from 'xlsx-js-style';
 import { saveFileWithFeedback as saveAs } from './exportNotification';
+import { triggerFileDownload } from './nativeBridge';
 import JSZip from 'jszip';
 import { Airman, DutyAssignment } from '../types';
 import { formatRank } from './rankFormatter';
@@ -209,14 +210,7 @@ export function exportTableToCSV(elementId: string, filename: string) {
 
   // Use BOM for Excel compatibility with UTF-8
   const blob = new Blob(['\ufeff' + csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename.replace(/\.csv?$/, '') + '.csv';
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  triggerFileDownload(blob, filename.replace(/\.csv?$/, '') + '.csv');
 }
 
 function getExcelColName(colNumber: number): string {

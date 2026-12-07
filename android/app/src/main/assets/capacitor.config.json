@@ -1,0 +1,13 @@
+{
+  "appId": "baf.officemanagement.app",
+  "appName": "Office Management",
+  "webDir": "dist",
+  "server": {
+    "url": "https://office-management-app.pages.dev",
+    "cleartext": false
+  },
+  "android": {
+    "adjustMarginsForEdgeToEdge": "force",
+    "backgroundColor": "#020617"
+  }
+}

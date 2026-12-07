@@ -6,6 +6,7 @@ import {
   measureDomLayoutGeometry,
   TableInfoPx,
 } from './paginationLayout';
+import { triggerFileDownload } from './nativeBridge';
 import {
   notifyExportStart,
   notifyExportSuccess,
@@ -579,7 +580,9 @@ export async function exportElementToPdf({
         }
       }
 
-      pdf.save(safeFileName);
+      // Route through triggerFileDownload (NOT pdf.save): jsPDF's own save
+      // silently fails inside the Android app WebView.
+      triggerFileDownload(pdf.output('blob'), safeFileName);
       notifyExportSuccess(safeFileName, 'PDF');
       return;
     }
@@ -797,7 +800,9 @@ export async function exportElementToPdf({
       }
     }
 
-    pdf.save(safeFileName);
+    // Route through triggerFileDownload (NOT pdf.save): jsPDF's own save
+      // silently fails inside the Android app WebView.
+      triggerFileDownload(pdf.output('blob'), safeFileName);
     notifyExportSuccess(safeFileName, 'PDF');
   } catch (err: any) {
     notifyExportError(safeFileName, err?.message || 'PDF generation failed', 'PDF');

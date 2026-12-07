@@ -461,6 +461,11 @@ export async function syncDynamicOfficePwaManifest(
       prefer_related_applications: false,
       related_applications: [
         {
+          platform: 'play',
+          id: 'baf.officemanagement.app',
+          url: 'https://play.google.com/store/apps/details?id=baf.officemanagement.app',
+        },
+        {
           platform: 'webapp',
           url: `${window.location.origin}/api/pwa-manifest`,
         },

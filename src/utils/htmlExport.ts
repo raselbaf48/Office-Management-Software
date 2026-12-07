@@ -1,3 +1,5 @@
+import { triggerFileDownload } from './nativeBridge';
+
 export function exportHtmlToWord(elementId: string, filename: string, orientation: 'landscape' | 'portrait' = 'landscape') {
   const el = document.getElementById(elementId);
   if (!el) {
@@ -222,12 +224,5 @@ export function exportHtmlToWord(elementId: string, filename: string, orientatio
 
   // Use application/msword and .doc extension for maximum compatibility with this HTML wrapping trick
   const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename.replace(/\.docx?$/, '') + '.doc';
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  triggerFileDownload(blob, filename.replace(/\.docx?$/, '') + '.doc');
 }

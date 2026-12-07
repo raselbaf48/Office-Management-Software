@@ -83,6 +83,7 @@ const PdfDutyImportModal = React.lazy(() => import('./components/PdfDutyImportMo
 const SettingsModal = React.lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 const AdminPasscodeModal = React.lazy(() => import('./components/AdminPasscodeModal').then((m) => ({ default: m.AdminPasscodeModal })));
 const StandaloneBackupPage = React.lazy(() => import('./components/StandaloneBackupPage').then((m) => ({ default: m.StandaloneBackupPage })));
+const DownloadsView = React.lazy(() => import('./components/DownloadsView').then((m) => ({ default: m.DownloadsView })));
 
 // Suspense fallbacks for lazy chunks (existing slate/emerald styling, Loader2 spinner)
 const LazyTabFallback: React.FC = () => (
@@ -124,6 +125,7 @@ import {
   isFirestoreQuotaExceeded,
 } from './firebase';
 import { setLastUsedPortal } from './services/portalPreferenceService';
+import { getNativeBridge } from './utils/nativeBridge';
 import { initGoogleDriveAuth } from './services/googleDriveService';
 
 const INACTIVITY_AUTO_LOGOUT_MS = 10 * 60 * 1000; // 10 minutes continuous minimize or inactivity
@@ -259,7 +261,9 @@ export default function App() {
       const res = await checkForAppUpdate();
       if (res.hasUpdate && res.latestVersion) {
         setUpdateAvailable(res.latestVersion);
-        setIsUpdateModalOpen(true);
+        // With the native bridge, main.tsx shows the full-screen
+        // Update-Now overlay — don't stack this modal under it.
+        if (!getNativeBridge()) setIsUpdateModalOpen(true);
       }
     };
 
@@ -1180,6 +1184,8 @@ export default function App() {
             onViewProfile={(a, config) => setSelectedAirmanProfile({ airman: a, ...config })}
           />
         );
+      case "downloads":
+        return <DownloadsView />;
       case "conflicts":
         return (
           <DutyConflictMonitor

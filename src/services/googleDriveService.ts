@@ -1,4 +1,5 @@
 import { localDb } from './localDatabase';
+import { triggerFileDownload } from '../utils/nativeBridge';
 import { getActiveOfficeCode, getActiveOfficeIdentity, getOfficeScopedStorageKey, isDefault155UasuOffice } from '../firebase';
 import {
   collectStrictActiveOfficeLocalSettings,
@@ -748,13 +749,6 @@ export function scheduleDriveAutoBackup(delayMs: number = 4000) {
 export async function downloadOfflineBackupJson() {
   const data = await exportFullSystemData();
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
   const dateStr = new Date().toISOString().split('T')[0];
-  a.download = `${getOfficeBackupFilePrefix()}_Backup_${dateStr}.json`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  triggerFileDownload(blob, `${getOfficeBackupFilePrefix()}_Backup_${dateStr}.json`);
 }

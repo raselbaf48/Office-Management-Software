@@ -1,0 +1,63 @@
+# Office Management Android — manual build notes
+
+- App: `baf.officemanagement.app`, label "Office Management"
+- Current release: **versionCode 1 / versionName 1.0** (`OfficeManagement-v10.apk`,
+  copy at `~/workspace/OfficeManagement.apk`)
+- Shell: Capacitor 7.6.11, loads live site `https://office-management-app.pages.dev`
+  (`server.url` in `capacitor.config.json`); web deploys act as in-app updates.
+- Bridge: `window.OfficeMateDownloader` (name intentionally identical to
+  OfficeMate) — `saveBase64File`, `getVersionCode`, `getVersionName`,
+  `downloadUpdate`, `getDistributionChannel`. `PLAY_BUILD = false`.
+
+## Signing keystore — REUSE FOREVER
+
+`android/manual-build/debug.keystore` (alias `androiddebugkey`) is this app's
+own keystore, generated for v1.0. **Every future APK must be signed with this
+same keystore** or updates will not install over the installed app. It is
+git-ignored — never push it to the public repo; keep a private backup.
+Cert SHA-256 (for `/.well-known/assetlinks.json`):
+`C9:95:F0:DF:58:86:8E:13:1B:DA:3E:7F:2A:5B:56:97:A8:F9:FB:C1:C2:00:7E:3C:E8:56:EB:5D:A2:1C:E3:8A`
+
+## Rebuild steps (sandbox manual pipeline)
+
+Gradle daemon/worker loopback sockets fail in this sandbox, so only the
+resource-link step runs through Gradle; the rest is manual.
+
+1. Bump `versionCode`/`versionName` in `android/app/build.gradle`.
+2. Resource link (JDK 17, Gradle 8.11.1; matching JVM args avoid the
+   single-use-daemon fork that cannot connect):
+   `GRADLE_OPTS="-Xms64m -Xmx1536m" gradle --no-daemon -Dorg.gradle.jvmargs="-Xms64m -Xmx1536m" -I manual-build/redirect-capacitor.init.gradle :app:processDebugResources`
+   The init script points `:capacitor-android` at the local copy in
+   `manual-build/capacitor-android/` (from `@capacitor/android` 7.6.11) so no
+   npm install is needed in this repo. Output: linked `.ap_` +
+   not-namespaced `R.jar` under `app/build/intermediates/`.
+3. Compile Capacitor sources (59 files, `cap-sources.txt`) and app sources
+   with `javac -encoding UTF-8 -source 17 -target 17`, classpath = android.jar
+   + AAR transform `classes.jar`s + Capacitor library `R.jar`
+   (`compile-classpath.txt` records the list used for v1.0).
+4. Dex with `d8 --min-api 23` over `dex-inputs.txt`: `app.jar`, `cap.jar`,
+   app not-namespaced `R.jar`, **all** AAR transform `classes.jar`s and the
+   runtime JAR artifacts from the Gradle modules-2 cache (androidx
+   annotation/arch-core/collection/concurrent/lifecycle-common, kotlin
+   stdlib 1.9.25 + jdk7/jdk8, coroutines 1.6.4, jetbrains annotations,
+   listenablefuture). Missing any of these crashes the app on launch.
+5. Package **from the linked `.ap_`** (copy it, append `classes.dex` +
+   `stage/assets/**` — `capacitor.config.json`, `capacitor.plugins.json`,
+   `native-bridge.js`, stub `public/index.html`). Never unzip/rezip:
+   `resources.arsc` must stay Stored (compress_type 0) or installs are
+   rejected as a "compatibility issue".
+6. `zipalign -p -f 4`, then `apksigner sign` with `debug.keystore`.
+7. Verify before shipping: `aapt2 dump badging`, `apksigner verify`,
+   `resources.arsc` Stored, `assets/capacitor.config.json` server.url, and a
+   dex class-def diff against the last working APK (0 missing classes;
+   v1.0 diffed against OfficeMate v1.8: 5082 classes each, only the 12
+   app-package classes differ).
+
+## v1.0 verification record (2026-12-07)
+
+- APK size 5,968,000 bytes, MD5 `423f169e45950477f5f0619f58c33e95`
+- Badging: `baf.officemanagement.app` v1/1.0, minSdk 23, targetSdk 35,
+  label "Office Management"
+- apksigner: v1+v2+v3 true, 1 signer (CN=Android Debug)
+- `resources.arsc` compress_type 0 (Stored); manifest autoVerify host
+  `office-management-app.pages.dev`, `.UpdateReceiver` declared

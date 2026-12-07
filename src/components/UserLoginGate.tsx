@@ -3,6 +3,8 @@ import { Airman, DetailedUserLogin, Rank, FlightName, UserRole } from '../types'
 import { Logo155UASU } from './Logo155UASU';
 import { AppOwnerMasterPortal } from './AppOwnerMasterPortal';
 import { PWAInstallButton } from './PWAInstallButton';
+import { AppDownloadBlock } from './AppDownloadBlock';
+import { getNativeBridge } from '../utils/nativeBridge';
 import { syncDynamicOfficePwaManifest } from '../utils/dynamicPwaManifest';
 import {
   X,
@@ -470,7 +472,9 @@ export const UserLoginGate: React.FC<UserLoginGateProps> = ({
         const res = await checkForAppUpdate();
         if (isMounted && res.hasUpdate && res.latestVersion) {
           setUpdateAvailable(res.latestVersion);
-          setIsUpdateModalOpen(true);
+          // With the native bridge, main.tsx shows the full-screen
+          // Update-Now overlay — don't stack this modal under it.
+          if (!getNativeBridge()) setIsUpdateModalOpen(true);
         }
       } catch (err) {
         console.warn('[UserLoginGate] Update check failed:', err);
@@ -2798,6 +2802,8 @@ export const UserLoginGate: React.FC<UserLoginGateProps> = ({
                 officeName={displayedOfficeName}
                 officeLogo={displayedOfficeLogo}
               />
+
+              <AppDownloadBlock />
 
               <div className="flex flex-col items-center space-y-2.5 mt-3">
                 <button

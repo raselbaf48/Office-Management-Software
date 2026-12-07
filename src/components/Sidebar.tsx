@@ -24,7 +24,8 @@ import {
   PanelLeftClose,
   PanelLeft,
   Sliders,
-  Settings, 
+  Settings,
+  Download,
   KeyRound,
   Lock,
   Unlock,
@@ -55,7 +56,8 @@ export type SidebarTab =
   | 'duty-roster'
   | 'duty-ratio'
   | 'analytics'
-  | 'conflicts';
+  | 'conflicts'
+  | 'downloads';
 
 interface SidebarProps {
   activeTab: SidebarTab;
@@ -495,6 +497,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
             officeName={officeIdentity.officeName}
             officeLogo={officeIdentity.officeLogo}
           />
+          <button
+            type="button"
+            onClick={() => handleSelectTab('downloads')}
+            className={`flex items-center ${
+              isCollapsed ? 'w-10 h-10 mx-auto justify-center p-0' : 'w-full justify-start px-3 py-2.5 space-x-2.5'
+            } rounded-xl ${
+              activeTab === 'downloads'
+                ? 'bg-emerald-600 text-white border border-emerald-600'
+                : 'bg-white dark:bg-[#084228]/50 border border-[#d6eadf] dark:border-[#0d5635]/50 text-slate-700 dark:text-emerald-100/90 hover:text-emerald-950 dark:hover:text-white hover:bg-emerald-50 dark:hover:bg-[#0c4e2f] hover:border-emerald-300'
+            } shadow-2xs text-xs font-bold transition-colors duration-150 active:scale-[0.98] cursor-pointer`}
+            title="Downloads"
+          >
+            <Download className={`w-4 h-4 shrink-0 ${activeTab === 'downloads' ? 'text-white' : 'text-slate-600 dark:text-emerald-300'}`} />
+            {!isCollapsed && <span>Downloads</span>}
+          </button>
           {onOpenSettings && (
             <button
               type="button"

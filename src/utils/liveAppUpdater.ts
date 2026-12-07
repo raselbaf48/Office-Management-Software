@@ -42,7 +42,6 @@ function getCurrentDocumentBundleSignature(): string | null {
 
 let activeBannerEl: HTMLDivElement | null = null;
 let pendingUpdateSig: string | null = null;
-let dismissedSig: string | null = null;
 
 function applyPendingUpdate(targetSig: string) {
   if (reloadScheduled) return;
@@ -80,95 +79,76 @@ function showUpdatingToastAndReload(targetSig: string) {
     }
   } catch {}
 
-  if (dismissedSig === targetSig) {
-    return;
-  }
-
   pendingUpdateSig = targetSig;
 
-  // If the prompt banner is already rendered, just keep its latest targetSig updated
+  // If the overlay is already rendered, just keep its latest targetSig updated
   if (activeBannerEl && document.body?.contains(activeBannerEl)) {
     return;
   }
 
+  // Full-screen, blocking update overlay (same behaviour as OfficeMate):
+  // the moment a new deployment is detected, nothing else is visible or
+  // usable until "Update Now" reloads the app onto the latest build.
   try {
     const banner = document.createElement('div');
     banner.id = 'baf-live-update-banner';
-    banner.style.position = 'fixed';
-    banner.style.top = '14px';
-    banner.style.left = '50%';
-    banner.style.transform = 'translateX(-50%)';
-    banner.style.zIndex = '99999';
-    banner.style.display = 'flex';
-    banner.style.alignItems = 'center';
-    banner.style.gap = '10px';
-    banner.style.background = '#0f172a';
-    banner.style.color = '#f8fafc';
-    banner.style.border = '1px solid rgba(16, 185, 129, 0.5)';
-    banner.style.padding = '7px 10px 7px 14px';
-    banner.style.borderRadius = '9999px';
-    banner.style.fontSize = '12px';
-    banner.style.fontWeight = '700';
-    banner.style.boxShadow = '0 10px 30px rgba(0, 0, 0, 0.45)';
-    banner.style.maxWidth = 'calc(100vw - 24px)';
-    banner.style.whiteSpace = 'nowrap';
+    banner.style.cssText = [
+      'position:fixed',
+      'inset:0',
+      'z-index:99999',
+      'background:#060B16',
+      'display:flex',
+      'align-items:center',
+      'justify-content:center',
+      'padding:24px',
+      'font-family:system-ui, sans-serif',
+      'color:#E2E8F0',
+    ].join(';');
 
-    const dot = document.createElement('span');
-    dot.style.width = '8px';
-    dot.style.height = '8px';
-    dot.style.borderRadius = '9999px';
-    dot.style.background = '#10b981';
-    dot.style.flexShrink = '0';
+    const card = document.createElement('div');
+    card.style.cssText = [
+      'width:min(92vw, 400px)',
+      'background:#0B1322',
+      'border:1px solid rgba(16,185,129,0.45)',
+      'border-radius:18px',
+      'box-shadow:0 24px 60px rgba(0,0,0,0.7)',
+      'padding:28px 24px',
+      'text-align:center',
+    ].join(';');
 
-    const label = document.createElement('span');
-    label.textContent = 'New Version Available';
+    const title = document.createElement('div');
+    title.textContent = 'New version available';
+    title.style.cssText = 'font-weight:700;font-size:22px;color:#FFFFFF';
+    const sub = document.createElement('div');
+    sub.textContent =
+      'Office Management has been updated. Update now to use the latest version.';
+    sub.style.cssText = 'font-size:14px;color:#94A3B8;margin-top:8px;line-height:1.45';
+    card.appendChild(title);
+    card.appendChild(sub);
 
     const updateBtn = document.createElement('button');
     updateBtn.type = 'button';
     updateBtn.textContent = 'Update Now';
-    updateBtn.style.background = '#059669';
-    updateBtn.style.color = '#ffffff';
-    updateBtn.style.border = 'none';
-    updateBtn.style.padding = '5px 12px';
-    updateBtn.style.borderRadius = '9999px';
-    updateBtn.style.fontSize = '11px';
-    updateBtn.style.fontWeight = '800';
-    updateBtn.style.cursor = 'pointer';
-    updateBtn.style.letterSpacing = '0.02em';
-    updateBtn.onmouseenter = () => {
-      updateBtn.style.background = '#10b981';
-    };
-    updateBtn.onmouseleave = () => {
-      updateBtn.style.background = '#059669';
-    };
+    updateBtn.style.cssText = [
+      'background:#10B981',
+      'color:#04150D',
+      'border:none',
+      'border-radius:12px',
+      'padding:13px 18px',
+      'font-weight:700',
+      'font-size:16px',
+      'cursor:pointer',
+      'width:100%',
+      'margin-top:20px',
+    ].join(';');
     updateBtn.onclick = () => {
       updateBtn.disabled = true;
-      updateBtn.textContent = 'Updating...';
-      updateBtn.style.opacity = '0.8';
+      updateBtn.textContent = 'Updating…';
       applyPendingUpdate(pendingUpdateSig || targetSig);
     };
+    card.appendChild(updateBtn);
 
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.textContent = '×';
-    closeBtn.title = 'Later';
-    closeBtn.style.background = 'transparent';
-    closeBtn.style.color = '#94a3b8';
-    closeBtn.style.border = 'none';
-    closeBtn.style.padding = '0 4px';
-    closeBtn.style.fontSize = '16px';
-    closeBtn.style.lineHeight = '1';
-    closeBtn.style.cursor = 'pointer';
-    closeBtn.onclick = () => {
-      dismissedSig = pendingUpdateSig || targetSig;
-      banner.remove();
-      activeBannerEl = null;
-    };
-
-    banner.appendChild(dot);
-    banner.appendChild(label);
-    banner.appendChild(updateBtn);
-    banner.appendChild(closeBtn);
+    banner.appendChild(card);
     document.body?.appendChild(banner);
     activeBannerEl = banner;
   } catch {}

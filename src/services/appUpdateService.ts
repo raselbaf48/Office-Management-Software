@@ -1,4 +1,5 @@
 import { App } from '@capacitor/app';
+import { getNativeBridge } from '../utils/nativeBridge';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 
@@ -21,7 +22,7 @@ export interface AppUpdateCheckResult {
 
 export const DEFAULT_CURRENT_APP = {
   versionCode: 1,
-  versionName: '1.0.0',
+  versionName: '1.0',
 };
 
 const SKIPPED_VERSION_STORAGE_KEY = 'baf_skipped_version_code';
@@ -41,6 +42,17 @@ export function isRunningInApk(): boolean {
 }
 
 export async function getCurrentAppVersion(): Promise<{ versionCode: number; versionName: string }> {
+  // Native shell bridge first (same bridge names as OfficeMate).
+  try {
+    const bridge = getNativeBridge();
+    const code = bridge?.getVersionCode?.();
+    if (code && code > 0) {
+      return {
+        versionCode: code,
+        versionName: bridge?.getVersionName?.() || DEFAULT_CURRENT_APP.versionName,
+      };
+    }
+  } catch {}
   try {
     if (Capacitor.isPluginAvailable('App')) {
       const info = await App.getInfo();
@@ -70,6 +82,22 @@ export async function getCurrentAppVersion(): Promise<{ versionCode: number; ver
 }
 
 export async function fetchLatestAppVersion(): Promise<AppVersionRecord | null> {
+  // Primary source: /app-version.json published with the website (same
+  // mechanism as OfficeMate). Falls back to a locally published record.
+  try {
+    const res = await fetch(`/app-version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (res.ok) {
+      const info = await res.json();
+      if (info && typeof info.versionCode === 'number' && typeof info.apkUrl === 'string') {
+        return {
+          version_code: info.versionCode,
+          version_name: String(info.versionName || ''),
+          apk_url: info.apkUrl,
+          release_notes: info.notes ? String(info.notes) : null,
+        };
+      }
+    }
+  } catch {}
   try {
     const raw = localStorage.getItem('baf_latest_app_version');
     if (raw) {
@@ -81,6 +109,17 @@ export async function fetchLatestAppVersion(): Promise<AppVersionRecord | null> 
 
 export async function checkForAppUpdate(options?: { ignoreSkipped?: boolean; forceCheck?: boolean }): Promise<AppUpdateCheckResult> {
   try {
+    // Play Store build: Play delivers updates automatically — never prompt.
+    try {
+      if (getNativeBridge()?.getDistributionChannel?.() === 'play') {
+        return {
+          hasUpdate: false,
+          currentVersionCode: DEFAULT_CURRENT_APP.versionCode,
+          currentVersionName: DEFAULT_CURRENT_APP.versionName,
+          latestVersion: null,
+        };
+      }
+    } catch {}
     const isApk = isRunningInApk();
     if (!isApk && !options?.forceCheck) {
       return {
@@ -174,6 +213,15 @@ export async function publishNewAppVersion(version: Omit<AppVersionRecord, 'id' 
 }
 
 export async function downloadAppUpdate(apkUrl: string): Promise<boolean> {
+  // Native bridge downloads via DownloadManager (notification bar) and
+  // opens the installer when done.
+  try {
+    const bridge = getNativeBridge();
+    if (bridge && typeof bridge.downloadUpdate === 'function') {
+      bridge.downloadUpdate(apkUrl);
+      return true;
+    }
+  } catch {}
   return await openDownloadUrl(apkUrl);
 }
 

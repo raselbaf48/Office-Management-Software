@@ -1,4 +1,4 @@
-import { saveAs } from 'file-saver';
+import { triggerFileDownload } from './nativeBridge';
 
 export type ExportFeedbackStatus = 'loading' | 'success' | 'error';
 
@@ -60,6 +60,8 @@ export function notifyExportError(fileName: string, message?: string, formatLabe
 }
 
 export function saveFileWithFeedback(blob: Blob, fileName: string, formatLabel?: string) {
-  saveAs(blob, fileName);
+  // Route through triggerFileDownload (NOT file-saver): inside the Android
+  // app only the native bridge can save to the device Downloads folder.
+  triggerFileDownload(blob, fileName);
   notifyExportSuccess(fileName, formatLabel);
 }
