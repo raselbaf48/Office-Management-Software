@@ -144,13 +144,19 @@ export const AppDownloadBlock: React.FC = () => {
                 ? 'Tap Install — the setup will download; when it finishes, open it to install with a desktop shortcut. Same account, your own private workspace.'
                 : 'Tap Install — the app will download; when it finishes, tap the download notification to install. Same account, your own private workspace.')}
           </p>
-          <button
-            type="button"
-            onClick={markInstallTapped}
-            className="mt-1.5 block w-full text-center text-[11px] text-slate-400 underline underline-offset-2 hover:text-slate-500 dark:text-slate-500 dark:hover:text-slate-400 cursor-pointer"
-          >
-            Already installed the app? Tap to hide this option
-          </button>
+          {/* Manual hide only inside the installed PWA, where auto-detect
+              can silently fail. On the web/browser tab auto-detect works,
+              so no manual option there. */}
+          {(window.matchMedia?.('(display-mode: standalone)').matches ||
+            (navigator as unknown as Record<string, unknown>).standalone === true) ? (
+            <button
+              type="button"
+              onClick={markInstallTapped}
+              className="mt-1.5 block w-full text-center text-[11px] text-slate-400 underline underline-offset-2 hover:text-slate-500 dark:text-slate-500 dark:hover:text-slate-400 cursor-pointer"
+            >
+              Already installed the app? Tap to hide this option
+            </button>
+          ) : null}
         </div>
       ) : null}
       {appVersionLabel ? (
