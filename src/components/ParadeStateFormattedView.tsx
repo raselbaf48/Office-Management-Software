@@ -2223,7 +2223,30 @@ export const ParadeStateFormattedView: React.FC<ParadeStateFormattedViewProps> =
  return (
  <div className="overflow-x-auto my-1.5">
 
- <table className="no-zebra w-full print:min-w-0 text-center align-middle border-collapse border border-black" style={{ fontFamily: 'Arial, sans-serif', fontSize: '12pt' }}>
+ <table className="no-zebra w-full table-fixed print:min-w-0 text-center align-middle border-collapse border border-black" style={{ fontFamily: 'Arial, sans-serif', fontSize: '12pt' }}>
+ <colgroup>
+ {(() => {
+   const colKeys: string[] = ['date', 'day'];
+   if (hasData('Base Security Duty')) colKeys.push('baseSec');
+   if (hasData('Base Taskforce Duty')) colKeys.push('btf');
+   if (hasData('Najirpara Taskforce Duty')) colKeys.push('ntf');
+   if (hasData('Airfield')) colKeys.push('airfield');
+   if (hasData('Halishahar Duty')) colKeys.push('halishahar');
+   if (hasData('Bake & Bite')) colKeys.push('bakeBite');
+   if (hasData('Tdy')) colKeys.push('tdy');
+   customKeysArray.forEach((ck) => colKeys.push(`custom:${ck}`));
+   if (hasData('Leave')) colKeys.push('leave');
+   if (showIdacCols) colKeys.push('idaMorning', 'idaAfternoon', 'idaNight');
+   colKeys.push('dutyOff', 'onParade');
+   const fixed: Record<string, number> = { date: 9, day: 11, dutyOff: 9, onParade: 20, idaMorning: 9, idaAfternoon: 9, idaNight: 9 };
+   const fixedTotal = colKeys.reduce((s, k) => s + (fixed[k] || 0), 0);
+   const flexCount = colKeys.filter((k) => !fixed[k]).length;
+   return colKeys.map((k) => {
+     const w = fixed[k] || (flexCount > 0 ? Math.max(4, (100 - fixedTotal) / flexCount) : 10);
+     return <col key={k} style={{ width: `${w}%` }} />;
+   });
+ })()}
+ </colgroup>
  <thead>
  <tr className="text-black font-bold border-b border-black">
  <th className="border border-black p-1 text-center align-middle" rowSpan={showIdacCols ? 2 : 1}>Date</th>

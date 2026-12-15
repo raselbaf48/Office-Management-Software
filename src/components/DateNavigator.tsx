@@ -20,7 +20,7 @@ export function DateNavigator({
   disabled, 
   onChange, 
   format = 'dd_mm_yy',
-  showCalendarIcon = true,
+  showCalendarIcon = false,
   multiSelectMode = false,
   initialSelectedDates,
   onApplyMultipleDates,
