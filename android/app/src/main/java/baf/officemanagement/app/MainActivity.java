@@ -75,6 +75,11 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         if (getBridge() != null && getBridge().getWebView() != null) {
             getBridge().getWebView().addJavascriptInterface(new DownloaderBridge(), "OfficeMateDownloader");
+            // No visible side scrollbar (CSS alone cannot hide the
+            // Android WebView overlay scrollbar).
+            getBridge().getWebView().setVerticalScrollBarEnabled(false);
+            getBridge().getWebView().setHorizontalScrollBarEnabled(false);
+            getBridge().getWebView().setScrollbarFadingEnabled(true);
         }
         requestStartupPermissions();
     }

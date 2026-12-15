@@ -96,9 +96,6 @@ const CloudSyncButton = () => {
       <span className="relative inline-flex items-center justify-center">
         {isSyncing && <span className="rgb-sync-ring" aria-hidden="true" />}
         <IconComponent strokeWidth={2.35} className="w-[22px] h-[22px] relative" />
-        {showStaleDot && (
-          <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 border border-white dark:border-slate-900" aria-hidden="true" />
-        )}
       </span>
     </button>
   );

@@ -2752,11 +2752,11 @@ export const ParadeStateFormattedView: React.FC<ParadeStateFormattedViewProps> =
  setShowSignatureModal(true);
  }
  }}
- className={`text-left justify-self-center font-bold min-w-[210px] ${(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
+ className={`text-center justify-self-stretch w-full font-bold ${(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
  title={(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'Click to edit Checked By signature' : undefined}
  >
  {checkedBy.signDigitally && (
- <div className="mb-1 text-left italic text-black select-none" style={{ fontFamily: 'Arial, sans-serif', fontSize: '12pt' }}>
+ <div className="mb-1 text-center italic text-black select-none" style={{ fontFamily: 'Arial, sans-serif', fontSize: '12pt' }}>
  <span className="font-bold underline">
  {checkedBy.digitalSignatureText || checkedBy.name}
  </span>
