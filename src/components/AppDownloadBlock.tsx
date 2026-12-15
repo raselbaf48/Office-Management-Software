@@ -13,8 +13,26 @@ import { getNativeBridge, isNativeAppShell, isWailsShell } from '../utils/native
  * /.well-known/assetlinks.json) — including inside the PWA.
  * The version label always shows.
  */
+// Fallback for getInstalledRelatedApps silently failing (old cached PWA
+// manifest / non-Chrome): once Install is tapped in this browser/PWA, the
+// button hides immediately and on every later open.
+const INSTALL_TAPPED_KEY = 'office_management_install_tapped_v1';
+
 export const AppDownloadBlock: React.FC = () => {
   const [appInstalled, setAppInstalled] = useState(false);
+  const [installTapped, setInstallTapped] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(INSTALL_TAPPED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const markInstallTapped = () => {
+    try {
+      window.localStorage.setItem(INSTALL_TAPPED_KEY, '1');
+    } catch {}
+    setInstallTapped(true);
+  };
   const [downloadHint, setDownloadHint] = useState('');
   const [appVersionLabel, setAppVersionLabel] = useState('');
 
@@ -74,7 +92,8 @@ export const AppDownloadBlock: React.FC = () => {
     typeof window !== 'undefined' &&
     !isNativeAppShell() &&
     !isWailsShell() &&
-    !appInstalled;
+    !appInstalled &&
+    !installTapped;
 
   const buttonClass =
     'w-full py-2.5 px-4 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-black tracking-wider uppercase transition-all flex items-center justify-center gap-2 cursor-pointer';
@@ -84,7 +103,7 @@ export const AppDownloadBlock: React.FC = () => {
       {showDownload ? (
         <div className="mt-1">
           {downloadPlatform === 'android' ? (
-            <a href="/OfficeManagement.apk" download className={buttonClass}>
+            <a href="/OfficeManagement.apk" download onClick={markInstallTapped} className={buttonClass}>
               <Smartphone className="w-4 h-4" />
               <span>Install Android App</span>
               <Download className="w-4 h-4" />
@@ -104,7 +123,7 @@ export const AppDownloadBlock: React.FC = () => {
               <Download className="w-4 h-4" />
             </button>
           ) : (
-            <a href="/OfficeManagement-Setup.exe" download className={buttonClass}>
+            <a href="/OfficeManagement-Setup.exe" download onClick={markInstallTapped} className={buttonClass}>
               <Monitor className="w-4 h-4" />
               <span>Install PC App</span>
               <Download className="w-4 h-4" />
