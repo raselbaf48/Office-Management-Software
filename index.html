@@ -18,7 +18,7 @@
     <link id="pwa-icon-192" rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192-trans.png?v=26" />
     <link id="pwa-icon-512" rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512-trans.png?v=26" />
     <link id="pwa-apple-icon" rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=26" />
-    <link id="pwa-manifest-link" rel="manifest" href="/api/pwa-manifest?v=26" />
+    <link id="pwa-manifest-link" rel="manifest" href="/api/pwa-manifest?v=28" />
     <script>
       (function () {
         try {
@@ -59,7 +59,7 @@
           var shortName = officeName.length > 12 ? officeName.slice(0, 12).trim() : officeName;
           var manifestEl = document.getElementById('pwa-manifest-link');
           if (manifestEl) {
-            var q = 'name=' + encodeURIComponent(officeName) + '&short_name=' + encodeURIComponent(shortName) + '&v=27';
+            var q = 'name=' + encodeURIComponent(officeName) + '&short_name=' + encodeURIComponent(shortName) + '&v=28';
             if (iconHash) q += '&iconHash=' + encodeURIComponent(iconHash);
             if (officeLogo && officeLogo.indexOf('data:') !== 0) q += '&logo=' + encodeURIComponent(officeLogo);
             manifestEl.setAttribute('href', '/api/pwa-manifest?' + q);

@@ -6,10 +6,12 @@ import { getNativeBridge, isNativeAppShell, isWailsShell } from '../utils/native
  * Device-aware app download block for the login portal (adapted from
  * OfficeMate's UserLoginPortal): Android visitors get the APK button,
  * desktop visitors get the Windows installer, iPhone visitors get the
- * Add-to-Home-Screen hint. Hidden inside the native Android app, the
- * Windows (Wails) app, an installed PWA, or when the Android app is
- * already installed on the device (getInstalledRelatedApps, verified
- * through /.well-known/assetlinks.json). The version label always shows.
+ * Add-to-Home-Screen hint. Shown in the browser tab AND inside the
+ * installed PWA. Hidden only inside the native Android app, the
+ * Windows (Wails) app, or when the Android app is already installed
+ * on the device (getInstalledRelatedApps, verified through
+ * /.well-known/assetlinks.json) — including inside the PWA.
+ * The version label always shows.
  */
 export const AppDownloadBlock: React.FC = () => {
   const [appInstalled, setAppInstalled] = useState(false);
@@ -65,16 +67,13 @@ export const AppDownloadBlock: React.FC = () => {
     return 'desktop';
   }, []);
 
-  const isStandalonePwa =
-    typeof window !== 'undefined' &&
-    (window.matchMedia?.('(display-mode: standalone)').matches ||
-      (navigator as unknown as Record<string, unknown>).standalone === true);
-
+  // NOTE: never hide via `'Capacitor' in window` — the web bundle imports
+  // @capacitor/core, which sets window.Capacitor on plain web too.
+  // isNativeAppShell() checks the native bridge / isNativePlatform() only.
   const showDownload =
     typeof window !== 'undefined' &&
     !isNativeAppShell() &&
     !isWailsShell() &&
-    !isStandalonePwa &&
     !appInstalled;
 
   const buttonClass =
@@ -87,7 +86,7 @@ export const AppDownloadBlock: React.FC = () => {
           {downloadPlatform === 'android' ? (
             <a href="/OfficeManagement.apk" download className={buttonClass}>
               <Smartphone className="w-4 h-4" />
-              <span>Download Android App</span>
+              <span>Install Android App</span>
               <Download className="w-4 h-4" />
             </a>
           ) : downloadPlatform === 'ios' ? (
@@ -101,21 +100,21 @@ export const AppDownloadBlock: React.FC = () => {
               className={buttonClass}
             >
               <Smartphone className="w-4 h-4" />
-              <span>Get the iPhone App</span>
+              <span>Install iPhone App</span>
               <Download className="w-4 h-4" />
             </button>
           ) : (
             <a href="/OfficeManagement-Setup.exe" download className={buttonClass}>
               <Monitor className="w-4 h-4" />
-              <span>Download PC App</span>
+              <span>Install PC App</span>
               <Download className="w-4 h-4" />
             </a>
           )}
           <p className="mt-2 text-center text-[11px] text-slate-500 dark:text-slate-400">
             {downloadHint ||
               (downloadPlatform === 'desktop'
-                ? 'Get the Office Management program for this computer — it installs with a desktop shortcut. Same account, your own private workspace.'
-                : 'Get Office Management on your phone — same account, your own private workspace.')}
+                ? 'Tap Install — the setup will download; when it finishes, open it to install with a desktop shortcut. Same account, your own private workspace.'
+                : 'Tap Install — the app will download; when it finishes, tap the download notification to install. Same account, your own private workspace.')}
           </p>
         </div>
       ) : null}
