@@ -21,8 +21,14 @@ const INSTALL_TAPPED_KEY = 'office_management_install_tapped_v1';
 export const AppDownloadBlock: React.FC = () => {
   const [appInstalled, setAppInstalled] = useState(false);
   const [installTapped, setInstallTapped] = useState<boolean>(() => {
+    // Cookie backup: localStorage alone did not stick on some devices.
     try {
-      return window.localStorage.getItem(INSTALL_TAPPED_KEY) === '1';
+      if (window.localStorage.getItem(INSTALL_TAPPED_KEY) === '1') return true;
+    } catch {}
+    try {
+      return document.cookie
+        .split(';')
+        .some((c) => c.trim() === `${INSTALL_TAPPED_KEY}=1`);
     } catch {
       return false;
     }
@@ -30,6 +36,9 @@ export const AppDownloadBlock: React.FC = () => {
   const markInstallTapped = () => {
     try {
       window.localStorage.setItem(INSTALL_TAPPED_KEY, '1');
+    } catch {}
+    try {
+      document.cookie = `${INSTALL_TAPPED_KEY}=1; max-age=${365 * 24 * 60 * 60}; path=/; SameSite=Lax`;
     } catch {}
     setInstallTapped(true);
   };
@@ -135,6 +144,13 @@ export const AppDownloadBlock: React.FC = () => {
                 ? 'Tap Install — the setup will download; when it finishes, open it to install with a desktop shortcut. Same account, your own private workspace.'
                 : 'Tap Install — the app will download; when it finishes, tap the download notification to install. Same account, your own private workspace.')}
           </p>
+          <button
+            type="button"
+            onClick={markInstallTapped}
+            className="mt-1.5 block w-full text-center text-[11px] text-slate-400 underline underline-offset-2 hover:text-slate-500 dark:text-slate-500 dark:hover:text-slate-400 cursor-pointer"
+          >
+            Already installed the app? Tap to hide this option
+          </button>
         </div>
       ) : null}
       {appVersionLabel ? (
