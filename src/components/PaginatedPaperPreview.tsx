@@ -18,6 +18,7 @@ interface PaginatedPaperPreviewProps {
   forceSinglePage?: boolean;
   /** Any dependency key(s) that when changed should recompute page slices immediately */
   refreshKey?: string | number;
+  bare?: boolean;
   children: React.ReactNode;
 }
 
@@ -327,6 +328,7 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
   preserveColors = false,
   forceSinglePage = false,
   refreshKey,
+  bare = false,
   children,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -738,7 +740,7 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
       data-paginated-usable-height={usableHeightPx}
       data-paginated-vertical-margin-mm={verticalMarginMm}
       data-paginated-preserve-colors={preserveColors ? 'true' : 'false'}
-      className={`${isMultiPage ? 'paginated-has-multipage ' : ''}paginated-preview-stage bg-slate-200/80 dark:bg-slate-950/75 border border-slate-300/80 dark:border-slate-800 rounded-2xl p-3 sm:p-5 overflow-x-auto print:bg-white! print:border-none print:rounded-none print:p-0 print:overflow-visible`}
+      className={`${isMultiPage ? 'paginated-has-multipage ' : ''}paginated-preview-stage overflow-x-auto print:bg-white! print:border-none print:rounded-none print:p-0 print:overflow-visible ${bare ? '' : 'bg-slate-200/80 dark:bg-slate-950/75 border border-slate-300/80 dark:border-slate-800 rounded-2xl p-3 sm:p-5'}`}
     >
       <style>{`
         .paginated-preview-stage,

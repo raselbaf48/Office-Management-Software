@@ -1910,6 +1910,7 @@ export const ParadeStateFormattedView: React.FC<ParadeStateFormattedViewProps> =
  <div className="inline-flex items-center w-fit shrink-0 bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold gap-1">
  <span className="text-slate-500 font-semibold mr-0.5 shrink-0">Dt:</span>
  <DateNavigator
+ showCalendarIcon={false}
  value={fromDate}
  onChange={(e) => {
  setFromDate(e.target.value);
@@ -2104,8 +2105,10 @@ export const ParadeStateFormattedView: React.FC<ParadeStateFormattedViewProps> =
  </div>
  </div>
 
- {/* PAGE SETUP BAR DIRECTLY ABOVE PREVIEW */}
+ {/* PAGE SETUP + PREVIEW IN ONE BOX */}
+ <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 space-y-3 shadow-xs print:bg-white print:border-none print:rounded-none print:p-0 print:shadow-none">
  <PageSetupBar
+   bare
    value={effectivePageSetup}
    onChange={setPageSetup}
    lockOrientation={isMultiDay ? undefined : 'landscape'}
@@ -2114,6 +2117,7 @@ export const ParadeStateFormattedView: React.FC<ParadeStateFormattedViewProps> =
 
  {/* OFFICIAL PARADE DOCUMENT SHEET (ACTUAL PRINTABLE WHITE PAPER PREVIEW IN SELECTED PAGE SETUP) */}
  <PaginatedPaperPreview
+   bare
    elementId="official-parade-document"
    paperSize={pageSetup.paperSize}
    orientation={effectiveOrientation}
@@ -2752,11 +2756,11 @@ export const ParadeStateFormattedView: React.FC<ParadeStateFormattedViewProps> =
  setShowSignatureModal(true);
  }
  }}
- className={`text-center justify-self-stretch w-full font-bold ${(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
+ className={`text-left justify-self-center w-fit font-bold ${(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
  title={(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? 'Click to edit Checked By signature' : undefined}
  >
  {checkedBy.signDigitally && (
- <div className="mb-1 text-center italic text-black select-none" style={{ fontFamily: 'Arial, sans-serif', fontSize: '12pt' }}>
+ <div className="mb-1 text-left italic text-black select-none" style={{ fontFamily: 'Arial, sans-serif', fontSize: '12pt' }}>
  <span className="font-bold underline">
  {checkedBy.digitalSignatureText || checkedBy.name}
  </span>
@@ -2809,6 +2813,7 @@ export const ParadeStateFormattedView: React.FC<ParadeStateFormattedViewProps> =
  )}
  </div>
  </PaginatedPaperPreview>
+ </div>
 
  {/* Row Edit Popover */}
  {activeEditCell && (

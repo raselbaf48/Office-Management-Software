@@ -2180,7 +2180,7 @@ export const PrintableParadeStateModal: React.FC<PrintableParadeStateModalProps>
  </div>
 
  {/* MIDDLE SIGNATURE BLOCK (Checked By) */}
- <div className="text-center justify-self-stretch w-full font-bold">
+ <div className="text-left justify-self-center w-fit font-bold">
  {checkedBy.signDigitally && (
  <div className="mb-1 text-center font-serif italic text-xs text-slate-900 dark:text-white select-none">
  <span className="font-bold underline">

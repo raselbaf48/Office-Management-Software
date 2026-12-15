@@ -7,9 +7,10 @@ interface PageSetupBarProps {
   onChange: (next: PageSetupConfig) => void;
   defaultLabel?: string;
   lockOrientation?: PageOrientationType;
+  bare?: boolean;
 }
 
-export const PageSetupBar: React.FC<PageSetupBarProps> = ({ value, onChange, defaultLabel, lockOrientation }) => {
+export const PageSetupBar: React.FC<PageSetupBarProps> = ({ value, onChange, defaultLabel, lockOrientation, bare }) => {
   const handlePaperChange = (paperSize: PaperSize) => {
     onChange({ ...value, paperSize });
   };
@@ -24,7 +25,7 @@ export const PageSetupBar: React.FC<PageSetupBarProps> = ({ value, onChange, def
     PAPER_SIZE_OPTIONS.find((p) => p.value === value.paperSize)?.label || 'A4';
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-4 py-2.5 shadow-xs print:hidden">
+    <div className={`flex flex-wrap items-center justify-between gap-3 print:hidden ${bare ? '' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-4 py-2.5 shadow-xs'}`}>
       <div className="flex items-center space-x-2">
         <Sliders className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
         <span className="text-xs font-black text-slate-900 dark:text-white tracking-wide">

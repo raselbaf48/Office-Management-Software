@@ -560,7 +560,7 @@ export const SignatureConfigModal: React.FC<SignatureConfigModalProps> = ({
             </div>
 
             {/* Middle Preview (Checked By) */}
-            <div className="text-center justify-self-stretch w-full">
+            <div className="text-left justify-self-center w-fit">
               {checked.signDigitally ? (
                 <div className="h-10 flex flex-col items-center justify-end pb-1 font-serif italic text-xs text-emerald-800 dark:text-emerald-300 select-none">
                   <span>{checked.digitalSignatureText || checked.name}</span>
