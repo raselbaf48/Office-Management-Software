@@ -524,6 +524,24 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
     setAllocAutoOpen(false);
     handleTriggerAutoAllocate(mode);
   };
+  // Manual cell edit confirmation: when Allocation is Auto (Single/Double/
+  // Triple), the first manual touch asks for confirmation; confirming
+  // applies the change and switches Allocation to Manual. After that,
+  // manual edits apply directly with no popup. Gear allocation changes
+  // never switch to Manual.
+  const [pendingManualEdit, setPendingManualEdit] = useState<(() => void) | null>(null);
+  const gateManualEdit = (apply: () => void) => {
+    if (allocationKind === 'MANUAL') { apply(); return; }
+    setPendingManualEdit(() => apply);
+  };
+  const confirmPendingManualEdit = () => {
+    const apply = pendingManualEdit;
+    setPendingManualEdit(null);
+    setAllocationKind('MANUAL');
+    persistAllocModes(overallAllocMode, dutyAllocOverrides, 'MANUAL');
+    if (apply) apply();
+  };
+
   const allocModeLabel = (m: AllocationMode) =>
     m === 'PACKAGE2' ? '02 x Package' : m === 'PACKAGE3' ? '03 x Package' : '01 x Single Duty';
 
@@ -770,7 +788,7 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
     flightData[flight] = arr;
     tableObj.data = flightData;
     updated[tableIndex] = tableObj;
-    setMatrix(updated);
+    gateManualEdit(() => setMatrix(updated));
   };
 
   const handleToggleFlightDutyCell = (
@@ -802,7 +820,7 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
       };
     });
 
-    setMatrix(updated);
+    gateManualEdit(() => setMatrix(updated));
   };
 
   const handleResetTable = (tableIndex: number) => {
@@ -2649,6 +2667,24 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
         </div>
       )}
 
+      {/* Manual edit confirmation popup */}
+      {pendingManualEdit && (
+        <div className="fixed inset-0 z-[130] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 w-full max-w-sm rounded-2xl shadow-2xl border border-amber-300 dark:border-amber-700/80 overflow-hidden">
+            <div className="px-5 py-4">
+              <h3 className="text-base font-black text-slate-900 dark:text-white">Manual Change?</h3>
+              <p className="text-sm text-slate-600 dark:text-slate-300 mt-2 leading-relaxed">
+                Manual change করলে Allocation <strong>Manual</strong> হয়ে যাবে। এরপর আর confirmation লাগবে না। নিশ্চিত?
+              </p>
+            </div>
+            <div className="px-5 pb-5 flex gap-3">
+              <button type="button" onClick={() => setPendingManualEdit(null)} className="flex-1 py-2.5 rounded-xl text-sm font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer">Cancel</button>
+              <button type="button" onClick={confirmPendingManualEdit} className="flex-1 py-2.5 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer">Confirm</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Calendar Edit Modal */}
       {editingCalendar && (role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') && (
         <FlightDutyCalendarModal
@@ -2668,7 +2704,7 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
                 [editingCalendar.flight]: newData,
               },
             };
-            setMatrix(updated);
+            gateManualEdit(() => setMatrix(updated));
             setEditingCalendar(null);
           }}
         />

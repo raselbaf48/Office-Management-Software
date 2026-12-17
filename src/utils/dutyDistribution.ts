@@ -2845,8 +2845,9 @@ export function autoAllocateDutyMatrix(
       for (let d = 0; d <= numDays; d++) {
         if (d < numDays && arr[d] > 0) { run++; continue; }
         if (run > 0) {
-          if (pkgSize > 0 && run !== pkgSize) pen += 25;
-          if (pkgSize === 0 && run > 1) pen += (run - 1) * 25;
+          if (pkgSize > 0 && run !== pkgSize) pen += 800;
+          if (pkgSize === 0 && run > 1) pen += (run - 1) * 500;
+          if (pkgSize !== 3 && run >= 3) pen += (run - 2) * 8000;
         }
         run = 0;
       }
@@ -3044,8 +3045,11 @@ export function autoAllocateDutyMatrix(
       for (let d = 0; d <= numDays; d++) {
         if (d < numDays && arr[d] > 0) { run++; continue; }
         if (run > 0) {
+          // Hard run-length rules: Single max run 2 (never >=3), Double
+          // never >=3, Triple tries run 3. Forbidden runs are near-hard.
           if (pkgSize === 0 && run > 1) pen += (run - 1) * (quota <= Math.ceil(numDays / 2) ? 500 : 120);
-          if (pkgSize > 0 && run !== pkgSize) pen += 25;
+          if (pkgSize !== 3 && run >= 3 && quota < numDays) pen += (run - 2) * 8000;
+          if (pkgSize > 0 && run !== pkgSize) pen += 800;
         }
         run = 0;
       }
@@ -3147,7 +3151,7 @@ export function autoAllocateDutyMatrix(
               if (f2 === f1) continue;
               for (let d2 = 0; d2 < numDays; d2++) {
                 if (d2 === d1) continue;
-                if ((tb.data[f2]?.[d2] || 0) === 0 || (tb.data[f1]?.[d2] || 0) > 0 || (tb.data[f2]?.[d1] || 0) > 0) continue;
+                if ((tb.data[f2]?.[d2] || 0) === 0 || (tb.data[f1]?.[d2] || 0) >= 2 || (tb.data[f2]?.[d1] || 0) >= 2) continue;
                 const before = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
                 tb.data[f1][d1] -= 1; tb.data[f1][d2] += 1; tb.data[f2][d2] -= 1; tb.data[f2][d1] += 1;
                 dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1; dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d1] += 1;
