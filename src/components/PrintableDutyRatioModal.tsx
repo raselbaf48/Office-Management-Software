@@ -180,6 +180,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
   const [pageOrientation, setPageOrientation] = useState<'portrait' | 'landscape'>('landscape');
   const [showExportMenu, setShowExportMenu] = useState<boolean>(false);
   const isExportingRef = useRef<boolean>(false);
+  const pdfTitleRef = useRef<string>('');
   const exportDropdownRef = useRef<HTMLDivElement | null>(null);
   const narrowMargin = getMarginSpec('narrow');
 
@@ -205,7 +206,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
     const handleBeforePrint = () => {
       try {
         (window as any).__prevDutyRatioPrintTitle = document.title;
-        document.title = getPdfTitle();
+        document.title = pdfTitleRef.current || getPdfTitle();
       } catch {}
     };
     const handleAfterPrint = () => {
@@ -325,8 +326,19 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
 
   const getPdfTitle = () => {
     const displayDt = formatDisplayDate(targetDate);
-    return `Duty Ratio - ${getActiveOfficeIdentity().officeName} (Dt - ${displayDt})`;
+    const officeName = getActiveOfficeIdentity().officeName;
+    if (activePreset === 'DUTY_RATIO' || activePreset === 'MANPOWER') {
+      // e.g. "Duty Ratio - 155 UASU (Dt: 17 Dec 26)" /
+      // "Eff Manpower for Duty Ratio - 155 UASU (Dt: 17 Dec 26)" — short
+      // office name (trailing "BAF" dropped), sheet date after "Dt:".
+      const shortOfficeName = officeName.replace(/\s+BAF$/i, '').trim() || officeName;
+      const prefix = activePreset === 'MANPOWER' ? 'Eff Manpower for Duty Ratio' : 'Duty Ratio';
+      return `${prefix} - ${shortOfficeName} (Dt: ${displayDt})`;
+    }
+    return `Duty Ratio - ${officeName} (Dt - ${displayDt})`;
   };
+  // Keep the print title current for the beforeprint listener above.
+  pdfTitleRef.current = getPdfTitle();
 
   const handleExportPdf = async () => {
     setShowExportMenu(false);
@@ -474,7 +486,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
   const handleExportExcel = () => {
     setShowExportMenu(false);
     const displayDt = formatDisplayDate(targetDate);
-    const fileName = `Duty Ratio - ${getActiveOfficeIdentity().officeName} (Dt - ${displayDt}).xlsx`;
+    const fileName = `${getPdfTitle()}.xlsx`;
     if (isGroupFiltered && officeHasFlights) {
       exportFlightDutyScheduleExcel(
         matrix,
