@@ -342,9 +342,9 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
           : activePreset === 'ALL'
             ? 'Eff Manpower & Duty Ratio'
             : 'Duty Ratio';
-      return `${prefix} - ${namePart} (Dt: ${displayDt})`;
+      return `${prefix} - ${namePart} (Dt： ${displayDt})`;
     }
-    return `Duty Ratio - ${officeName} (Dt - ${displayDt})`;
+    return `Duty Ratio - ${officeName} (Dt： ${displayDt})`;
   };
   // Keep the print title current for the beforeprint listener above.
   pdfTitleRef.current = getPdfTitle();
@@ -1006,8 +1006,8 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                       {nominalRollAirmen.filter(a => matchesGroup(a, currentGroupFilter)).map((a, idx) => (
                         <tr key={a.id} className="even:bg-gray-100 print:even:bg-gray-100">
                           <td className="border border-black p-1.5 text-center align-middle font-normal">{idx + 1}</td>
-                          <td className="border border-black p-1.5 text-center align-middle font-semibold">{a.rank}</td>
-                          <td className="border border-black p-1.5 px-3 text-left align-middle font-medium">{a.name}</td>
+                          <td className="border border-black p-1.5 text-center align-middle font-normal">{a.rank}</td>
+                          <td className="border border-black p-1.5 px-3 text-left align-middle font-normal">{a.name}</td>
                           <td className="border border-black p-1.5 px-3 text-left align-middle">{a.trade}</td>
                           <td className="border border-black p-1.5 px-3 text-left align-middle">{officeHasFlights ? a.flightName : a.trade}</td>
                           <td className="border border-black p-1.5 px-2 text-center align-middle font-normal">{a.disposal}</td>
@@ -1372,8 +1372,8 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                       {nominalRollAirmen.map((a, idx) => (
                         <tr key={a.id} className="even:bg-gray-100 print:even:bg-gray-100">
                           <td className="border border-black p-1.5 text-center align-middle font-normal">{idx + 1}</td>
-                          <td className="border border-black p-1.5 text-center align-middle font-semibold">{a.rank}</td>
-                          <td className="border border-black p-1.5 px-3 text-left align-middle font-medium">{a.name}</td>
+                          <td className="border border-black p-1.5 text-center align-middle font-normal">{a.rank}</td>
+                          <td className="border border-black p-1.5 px-3 text-left align-middle font-normal">{a.name}</td>
                           <td className="border border-black p-1.5 px-3 text-left align-middle">{a.trade}</td>
                           <td className="border border-black p-1.5 px-3 text-left align-middle">{officeHasFlights ? a.flightName : a.trade}</td>
                           <td className="border border-black p-1.5 px-2 text-center align-middle font-normal">{a.disposal}</td>

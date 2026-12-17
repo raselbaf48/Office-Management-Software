@@ -230,7 +230,7 @@ export const PrintableNominalRollModal: React.FC<PrintableNominalRollModalProps>
                       <td className="p-1 sm:p-1.5 border border-black text-center whitespace-nowrap">
                         {formatAirmanName(airman.rank)}
                       </td>
-                      <td className="p-1 sm:p-1.5 border border-black text-left font-semibold">
+                      <td className="p-1 sm:p-1.5 border border-black text-left font-normal">
                         {airman.fullName || airman.name}
                       </td>
                       {showTradeCol && (
@@ -244,7 +244,7 @@ export const PrintableNominalRollModal: React.FC<PrintableNominalRollModalProps>
                         </td>
                       )}
                       {showBloodGroupCol && (
-                        <td className="p-1 sm:p-1.5 border border-black text-center whitespace-nowrap font-bold">
+                        <td className="p-1 sm:p-1.5 border border-black text-center whitespace-nowrap font-normal">
                           {airman.bloodGroup || '-'}
                         </td>
                       )}
@@ -299,7 +299,7 @@ export const PrintableNominalRollModal: React.FC<PrintableNominalRollModalProps>
                         </td>
                       )}
                       {showPostingDateCol && (
-                        <td className="p-1 sm:p-1.5 border border-black text-center whitespace-nowrap font-mono font-medium">
+                        <td className="p-1 sm:p-1.5 border border-black text-center whitespace-nowrap font-mono font-normal">
                           {formatShortDate(airman.dateJoined)}
                         </td>
                       )}

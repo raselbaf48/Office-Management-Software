@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Download,
+  Monitor,
+  Smartphone,
   FileArchive,
   FileJson,
   FileSpreadsheet,
@@ -11,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { triggerFileDownload } from '../utils/nativeBridge';
+import { isNativeAppShell, isWailsShell, triggerFileDownload } from '../utils/nativeBridge';
 import {
   clearAllDownloads,
   formatBytes,
@@ -118,6 +120,69 @@ export const DownloadsView: React.FC = () => {
 
   const confirmOpen = pendingDelete !== null || confirmClear;
 
+  // Always-available app install (reinstall path): the login-page Install
+  // button hides permanently once tapped (flag + cookie) and the web
+  // cannot detect that the installed PC/Android app was later
+  // uninstalled — so Downloads always offers the installer again.
+  // Hidden only inside the native Android app / Windows (Wails) app
+  // themselves, where installing again makes no sense.
+  const [iosHint, setIosHint] = useState('');
+  const downloadPlatform: 'android' | 'ios' | 'desktop' = /Android/i.test(navigator.userAgent || '')
+    ? 'android'
+    : /iPhone|iPad|iPod/i.test(navigator.userAgent || '')
+      ? 'ios'
+      : 'desktop';
+  const showInstallCard = !isNativeAppShell() && !isWailsShell();
+  const installButtonClass =
+    'flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400 cursor-pointer';
+
+  const installCard = showInstallCard ? (
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 bg-white border-slate-200 dark:bg-slate-900 dark:border-slate-800">
+      <div className="min-w-0">
+        <p className="text-sm font-semibold text-slate-900 dark:text-white">
+          {downloadPlatform === 'android'
+            ? 'Install Android App'
+            : downloadPlatform === 'ios'
+              ? 'Install iPhone App'
+              : 'Install PC App'}
+        </p>
+        <p className="mt-0.5 text-[13px] text-slate-500 dark:text-slate-400">
+          {iosHint ||
+            (downloadPlatform === 'desktop'
+              ? 'Download the setup and open it to install — use this to reinstall if the desktop app was uninstalled.'
+              : 'Download the app and tap the download notification to install — use this to reinstall if the app was uninstalled.')}
+        </p>
+      </div>
+      {downloadPlatform === 'android' ? (
+        <a href="/OfficeManagement.apk" download className={installButtonClass}>
+          <Smartphone className="h-4 w-4" />
+          Install Android App
+          <Download className="h-4 w-4" />
+        </a>
+      ) : downloadPlatform === 'ios' ? (
+        <button
+          type="button"
+          onClick={() =>
+            setIosHint(
+              'In Safari, tap the Share button, then "Add to Home Screen" — Office Management will appear on your phone like an app.',
+            )
+          }
+          className={installButtonClass}
+        >
+          <Smartphone className="h-4 w-4" />
+          Install iPhone App
+          <Download className="h-4 w-4" />
+        </button>
+      ) : (
+        <a href="/OfficeManagement-Setup.exe" download className={installButtonClass}>
+          <Monitor className="h-4 w-4" />
+          Install PC App
+          <Download className="h-4 w-4" />
+        </a>
+      )}
+    </div>
+  ) : null;
+
   return (
     <div className="mx-auto w-full max-w-4xl">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -142,6 +207,8 @@ export const DownloadsView: React.FC = () => {
           </button>
         ) : null}
       </div>
+
+      {installCard}
 
       {loading ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">Loading…</p>

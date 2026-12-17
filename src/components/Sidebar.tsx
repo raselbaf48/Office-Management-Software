@@ -491,6 +491,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Settings & Install PWA Buttons in Sidebar Bottom */}
         <div className={`${isCollapsed ? 'px-2 py-2.5 space-y-2' : 'px-3 py-2 space-y-2'} border-t border-[#cde7d8] dark:border-[#0d4f31] bg-[#e4f3eb]/60 dark:bg-transparent shrink-0`}>
+          {renderNavButton('downloads', <Download className="w-4 h-4 shrink-0" />, 'Downloads', 'Downloads — exported files & app install', undefined, isMobileDrawer)}
           <PWAInstallButton
             variant="sidebar"
             collapsed={isCollapsed}
