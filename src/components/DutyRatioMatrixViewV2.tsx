@@ -548,6 +548,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
       weeklyTargetsByTable: ratioPeriodMode === 'WEEKLY' ? weeklyTargetsByTable : undefined,
       flightKeys: flights,
       offDayIndices: activeColumns.map((c, i) => (c.isOffDay ? i : -1)).filter((i) => i >= 0),
+      onlyTableId: tableId,
     });
     const allocatedTable = allocatedMatrix.find((tb) => tb.id === tableId);
     if (!allocatedTable) return;

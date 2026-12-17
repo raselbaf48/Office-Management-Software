@@ -270,6 +270,7 @@ export interface AutoAllocateOptions {
   weeklyTargetsByTable?: Record<string, Partial<Record<FlightName, number>>>;
   flightKeys?: FlightName[];
   offDayIndices?: number[]; // positions in the allocation period that are weekly/govt off days
+  onlyTableId?: string; // allocate only this duty; all other duties stay exactly as they are
 }
 
 export function autoAllocateDutyMatrix(
@@ -287,6 +288,7 @@ export function autoAllocateDutyMatrix(
   const numDays = Math.max(1, activeDayIndices.length);
   const offDayPosSet = new Set<number>((options?.offDayIndices || []).filter((i) => i >= 0 && i < numDays));
   const lastDayPos = activeDayIndices.indexOf(30); // 31st of the month, if in period
+  const onlyTableId = options?.onlyTableId;
 
   const flights: FlightName[] = (options?.flightKeys && options.flightKeys.length > 0)
     ? options.flightKeys
@@ -365,7 +367,33 @@ export function autoAllocateDutyMatrix(
       }
     });
 
-    tableTargets[t.id] = targets;
+    if (onlyTableId) {
+      // Preserve every flight's current total in this duty (total duty rules stay),
+      // and keep other duties' existing allocation untouched as fixed context.
+      const currentSums: Record<string, number> = {};
+      flights.forEach((fl) => {
+        currentSums[fl] = activeDayIndices.reduce((s, dIdx) => s + (t.data?.[fl]?.[dIdx] || 0), 0);
+      });
+      const currentTotal = flights.reduce((s, fl) => s + currentSums[fl], 0);
+      tableTargets[t.id] = currentTotal > 0 ? currentSums : targets;
+      if (t.id !== onlyTableId) {
+        const keptData: Record<string, number[]> = {};
+        flights.forEach((fl) => {
+          keptData[fl] = activeDayIndices.map((dIdx) => t.data?.[fl]?.[dIdx] || 0);
+        });
+        standardFlights.forEach((fl) => {
+          if (!keptData[fl]) keptData[fl] = activeDayIndices.map((dIdx) => t.data?.[fl]?.[dIdx] || 0);
+        });
+        return {
+          ...t,
+          totalRequiredMonth: isWeekly ? t.totalRequiredMonth : periodTotal,
+          flightTargets: t.flightTargets ? { ...t.flightTargets } : undefined,
+          data: keptData,
+        };
+      }
+    } else {
+      tableTargets[t.id] = targets;
+    }
 
     return {
       ...t,
@@ -451,6 +479,18 @@ export function autoAllocateDutyMatrix(
     };
   });
 
+  if (onlyTableId) {
+    newMatrix.filter((tb) => !tb.isDisabled && tb.id !== onlyTableId).forEach((tb) => {
+      flights.forEach((fl) => {
+        for (let d = 0; d < numDays; d++) {
+          const v = tb.data[fl]?.[d] || 0;
+          dailyFlightLoad[fl][d] += v;
+          if (isHeavyDuty(tb.id, tb.title)) dailyFlightHeavyLoad[fl][d] += v;
+        }
+      });
+    });
+  }
+
   function evalDailyLoadCost(load: number, limits: { min: number; max: number }): number {
     if (load < limits.min) {
       return Math.pow(limits.min - load, 2) * 50000;
@@ -480,7 +520,7 @@ export function autoAllocateDutyMatrix(
   }
 
   // Step 2: Fixed Duties (e.g. Airfield Duty: equal share among capable flights every day)
-  newMatrix.filter((t) => !t.isDisabled && isStaticDailyUniformDuty(t)).forEach((t) => {
+  newMatrix.filter((t) => !t.isDisabled && isStaticDailyUniformDuty(t) && (!onlyTableId || t.id === onlyTableId)).forEach((t) => {
     const origTable = matrix.find((x) => x.id === t.id) || (t as unknown as DutyRatioTable);
     const rawElig = t.eligibleFlights && t.eligibleFlights.length > 0
       ? t.eligibleFlights.filter((f) => flights.includes(f))
@@ -716,7 +756,7 @@ export function autoAllocateDutyMatrix(
 
   // Step 3: Open Duties Initial Allocation with Anti-Consecutive Scoring
   const openDuties = newMatrix
-    .filter((t) => !t.isDisabled && !isStaticDailyUniformDuty(t))
+    .filter((t) => !t.isDisabled && !isStaticDailyUniformDuty(t) && (!onlyTableId || t.id === onlyTableId))
     .sort((a, b) => (b.totalRequiredDaily || 1) - (a.totalRequiredDaily || 1));
 
   openDuties.forEach((table) => {
@@ -1321,7 +1361,7 @@ export function autoAllocateDutyMatrix(
 
   // Step 5: Global Multi-Table Daily Load Equalizer (Strict (B, B+1) Enforcement + Streak Preservation)
   // Pass 1 strictly forbids worsening streak cost (streakDelta <= 0); Pass 2 resolves any remaining out-of-bounds days.
-  for (const strictStreakPass of [true, false]) {
+  for (const strictStreakPass of (onlyTableId ? [] : [true, false])) {
     for (let round = 0; round < (strictStreakPass ? 20 : 15); round++) {
       let globalChange = false;
 
@@ -1645,7 +1685,7 @@ export function autoAllocateDutyMatrix(
   }
 
   // Step 6: Heavy Duty Conflict Resolver (Pass 1 strictly preserves streak quality; Pass 2 resolves any remaining heavy clashes)
-  for (const strictHeavyStreak of [true, false]) {
+  for (const strictHeavyStreak of (onlyTableId ? [] : [true, false])) {
     for (let round = 0; round < 100; round++) {
       let resolvedAny = false;
 
@@ -1763,7 +1803,7 @@ export function autoAllocateDutyMatrix(
 
   // Step 7: Final Streak & Block Polish Pass (Single-table 2-opt + Cross-table Compensating Paired Swaps)
   const activeOpenTables = newMatrix.filter((t) => !t.isDisabled && !isStaticDailyUniformDuty(t));
-  for (let pass = 0; pass < 4; pass++) {
+  for (let pass = 0; pass < (onlyTableId ? 0 : 4); pass++) {
     let anyPassImproved = false;
 
     // 7A: Single-table 2-opt within strict dailyFlightLimits & dailyFlightHeavyLimits
@@ -2672,7 +2712,7 @@ export function autoAllocateDutyMatrix(
           // Try moving fl's duty on day d+1 (then day d) to a gap-safe day via same-table swap
           for (const moveDay of [d + 1, d]) {
             if (fixed) break;
-            for (const tb of activeTables) {
+            for (const tb of activeTables.filter((x) => !onlyTableId || x.id === onlyTableId)) {
               if (fixed) break;
               if ((tb.data[fl]?.[moveDay] || 0) === 0) continue;
               // Do not break a package block of this same duty
