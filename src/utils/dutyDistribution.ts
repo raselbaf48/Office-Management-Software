@@ -1058,6 +1058,14 @@ export function autoAllocateDutyMatrix(
           // Cross-duty gap: starting a duty right after/before another duty (no gap day) is last choice
           if (a.crossAdj !== b.crossAdj) return a.crossAdj - b.crossAdj;
 
+          // Individual duty: never pile onto a day already at/over the flight's daily cap
+          if (onlyTableId) {
+            const aOver = a.load >= flightDailyLimits[a.fl].max ? 1 : 0;
+            const bOver = b.load >= flightDailyLimits[b.fl].max ? 1 : 0;
+            if (aOver !== bOver && a.onStreak === 0 && b.onStreak === 0) return aOver - bOver;
+            if (a.onStreak === 0 && b.onStreak === 0 && a.load !== b.load) return a.load - b.load;
+          }
+
           // Off-day duties: equal ratio across all flights
           if (offDayPosSet.has(d) && a.onStreak === 0 && b.onStreak === 0) {
             const aOffRatio = a.offDayCount / Math.max(1, flightPeriodTotals[a.fl] || 0);
@@ -2672,6 +2680,65 @@ export function autoAllocateDutyMatrix(
     }
 
     if (!anyPassImproved) break;
+  }
+
+  // Step 8a: Individual-duty daily balance — swapping days inside the chosen duty
+  // (flight totals preserved) so no flight's daily total spikes (e.g. 1 -> 4).
+  if (onlyTableId) {
+    const tb = newMatrix.find((x) => x.id === onlyTableId);
+    if (tb && !tb.isDisabled) {
+      const idealOf = (fl: FlightName) => (flightPeriodTotals[fl] || 0) / numDays;
+      const blockPenalty = (fl: FlightName) => {
+        let pen = 0;
+        let run = 0;
+        const arr = tb.data[fl] || [];
+        for (let d = 0; d <= numDays; d++) {
+          if (d < numDays && arr[d] > 0) { run++; continue; }
+          if (run > 0) {
+            if (pkgSize > 0 && run !== pkgSize) pen += 2;
+            if (pkgSize === 0 && run > 1) pen += (run - 1) * 2;
+          }
+          run = 0;
+        }
+        return pen;
+      };
+      const costOf = (fl: FlightName) => {
+        let c = blockPenalty(fl);
+        for (let d = 0; d < numDays; d++) c += Math.pow(dailyFlightLoad[fl][d] - idealOf(fl), 2) * 4;
+        return c;
+      };
+      for (let iter = 0; iter < 400; iter++) {
+        let best: { f1: FlightName; f2: FlightName; d1: number; d2: number; gain: number } | null = null;
+        for (const f1 of flights) {
+          for (const f2 of flights) {
+            if (f1 === f2) continue;
+            const baseCost = costOf(f1) + costOf(f2);
+            for (let d1 = 0; d1 < numDays; d1++) {
+              if ((tb.data[f1]?.[d1] || 0) === 0) continue;
+              for (let d2 = 0; d2 < numDays; d2++) {
+                if (d2 === d1 || (tb.data[f2]?.[d2] || 0) === 0) continue;
+                if ((tb.data[f1]?.[d2] || 0) > 0 || (tb.data[f2]?.[d1] || 0) > 0) continue;
+                tb.data[f1][d1] -= 1; tb.data[f1][d2] += 1;
+                tb.data[f2][d2] -= 1; tb.data[f2][d1] += 1;
+                dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1;
+                dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d1] += 1;
+                const gain = baseCost - (costOf(f1) + costOf(f2));
+                tb.data[f1][d1] += 1; tb.data[f1][d2] -= 1;
+                tb.data[f2][d2] += 1; tb.data[f2][d1] -= 1;
+                dailyFlightLoad[f1][d1] += 1; dailyFlightLoad[f1][d2] -= 1;
+                dailyFlightLoad[f2][d2] += 1; dailyFlightLoad[f2][d1] -= 1;
+                if (gain > 0.01 && (!best || gain > best.gain)) best = { f1, f2, d1, d2, gain };
+              }
+            }
+          }
+        }
+        if (!best) break;
+        tb.data[best.f1][best.d1] -= 1; tb.data[best.f1][best.d2] += 1;
+        tb.data[best.f2][best.d2] -= 1; tb.data[best.f2][best.d1] += 1;
+        dailyFlightLoad[best.f1][best.d1] -= 1; dailyFlightLoad[best.f1][best.d2] += 1;
+        dailyFlightLoad[best.f2][best.d2] -= 1; dailyFlightLoad[best.f2][best.d1] += 1;
+      }
+    }
   }
 
   // Step 8: Cross-duty gap repair — a flight whose total duty allows gaps must not
