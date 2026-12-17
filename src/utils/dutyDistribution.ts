@@ -2943,6 +2943,101 @@ export function autoAllocateDutyMatrix(
     }
   }
 
+  // Step 10: Exact quota + annealing polish — allocated must equal target for
+  // every flight in every duty, and SINGLE duties must have no consecutive days
+  // for a flight whose quota allows gaps.
+  {
+    const tables = newMatrix.filter((tb) => !tb.isDisabled && !isStaticDailyUniformDuty(tb) && (!onlyTableId || tb.id === onlyTableId));
+    // quota exactness: move days from over-target to under-target flight in same duty
+    for (const tb of tables) {
+      for (let guard = 0; guard < 200; guard++) {
+        const over = flights.find((fl) => (tb.data[fl] || []).reduce((s, v) => s + v, 0) > (tableTargets[tb.id]?.[fl] ?? 0));
+        const under = flights.find((fl) => (tb.data[fl] || []).reduce((s, v) => s + v, 0) < (tableTargets[tb.id]?.[fl] ?? 0));
+        if (!over || !under) break;
+        let moved = false;
+        for (let d = 0; d < numDays; d++) {
+          if ((tb.data[over]?.[d] || 0) > 0 && (tb.data[under]?.[d] || 0) === 0) {
+            tb.data[over][d] -= 1; tb.data[under][d] += 1;
+            dailyFlightLoad[over][d] -= 1; dailyFlightLoad[under][d] += 1;
+            moved = true; break;
+          }
+        }
+        if (!moved) break;
+      }
+    }
+    const idealOf = (fl: FlightName) => (flightPeriodTotals[fl] || 0) / numDays;
+    const blockPen = (tb: WorkTable, fl: FlightName) => {
+      setModeForTable(tb.id);
+      const quota = tableTargets[tb.id]?.[fl] ?? 0;
+      let pen = 0; let run = 0;
+      const arr = tb.data[fl] || [];
+      for (let d = 0; d <= numDays; d++) {
+        if (d < numDays && arr[d] > 0) { run++; continue; }
+        if (run > 0) {
+          if (pkgSize === 0 && run > 1 && quota <= Math.ceil(numDays / 2)) pen += (run - 1) * 60;
+          if (pkgSize > 0 && run !== pkgSize) pen += 25;
+        }
+        run = 0;
+      }
+      return pen;
+    };
+    const loadCost = (fl: FlightName) => {
+      let c = 0;
+      for (let d = 0; d < numDays; d++) c += Math.pow(dailyFlightLoad[fl][d] - idealOf(fl), 2) * 4;
+      if ((flightPeriodTotals[fl] || 0) <= Math.ceil(numDays / 2)) {
+        for (let d = 0; d + 1 < numDays; d++) if (dailyFlightLoad[fl][d] > 0 && dailyFlightLoad[fl][d + 1] > 0) c += 3;
+      }
+      return c;
+    };
+    const snapshot = () => tables.map((tb) => flights.map((fl) => [...(tb.data[fl] || [])]));
+    const restore = (snap: number[][][]) => {
+      tables.forEach((tb, i) => flights.forEach((fl, j) => { tb.data[fl] = [...snap[i][j]]; }));
+      flights.forEach((fl) => { dailyFlightLoad[fl] = new Array(numDays).fill(0); });
+      newMatrix.filter((tb) => !tb.isDisabled).forEach((tb) => flights.forEach((fl) => (tb.data[fl] || []).forEach((v, d) => { dailyFlightLoad[fl][d] += v; })));
+    };
+    const totalCost = () => tables.reduce((s, tb) => s + flights.reduce((a, fl) => a + blockPen(tb, fl), 0), 0)
+      + flights.reduce((s, fl) => s + loadCost(fl), 0);
+    let bestSnap = snapshot();
+    let bestCost = totalCost();
+    let seed = 1234567;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const totalPen = () => tables.reduce((s, tb) => s + flights.reduce((a, fl) => a + blockPen(tb, fl), 0), 0);
+    for (let iter = 0; iter < 120000 && totalPen() > 0; iter++) {
+      const bad: { tb: WorkTable; fl: FlightName }[] = [];
+      tables.forEach((tb) => flights.forEach((fl) => { if (blockPen(tb, fl) > 0) bad.push({ tb, fl }); }));
+      if (bad.length === 0) break;
+      const pick = bad[Math.floor(rnd() * bad.length)];
+      const tb = pick.tb;
+      const f1 = pick.fl;
+      const f2 = flights[Math.floor(rnd() * flights.length)];
+      if (f1 === f2) continue;
+      const runDays: number[] = [];
+      for (let d = 0; d < numDays; d++) {
+        if ((tb.data[f1]?.[d] || 0) > 0 && ((d > 0 && (tb.data[f1]?.[d - 1] || 0) > 0) || (d + 1 < numDays && (tb.data[f1]?.[d + 1] || 0) > 0))) runDays.push(d);
+      }
+      const d1 = runDays.length ? runDays[Math.floor(rnd() * runDays.length)] : Math.floor(rnd() * numDays);
+      const d2 = Math.floor(rnd() * numDays);
+      if (d1 === d2) continue;
+      if ((tb.data[f1]?.[d1] || 0) === 0 || (tb.data[f2]?.[d2] || 0) === 0) continue;
+      if ((tb.data[f1]?.[d2] || 0) > 0 || (tb.data[f2]?.[d1] || 0) > 0) continue;
+      const before = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
+      tb.data[f1][d1] -= 1; tb.data[f1][d2] += 1;
+      tb.data[f2][d2] -= 1; tb.data[f2][d1] += 1;
+      dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1;
+      dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d1] += 1;
+      const after = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
+      const temp = 2 * (1 - iter / 120000) + 0.02;
+      if (iter % 2000 === 0) { const c = totalCost(); if (c < bestCost) { bestCost = c; bestSnap = snapshot(); } }
+      if (after > before && rnd() > Math.exp(-(after - before) / temp)) {
+        tb.data[f1][d1] += 1; tb.data[f1][d2] -= 1;
+        tb.data[f2][d2] += 1; tb.data[f2][d1] -= 1;
+        dailyFlightLoad[f1][d1] += 1; dailyFlightLoad[f1][d2] -= 1;
+        dailyFlightLoad[f2][d2] += 1; dailyFlightLoad[f2][d1] -= 1;
+      }
+    }
+    if (totalCost() > bestCost) restore(bestSnap);
+  }
+
   // Map virtual indices back onto 31-day matrix data (preserving days outside active week in Weekly mode)
   if (isWeekly) {
     return newMatrix.map((workTable, idx) => {
