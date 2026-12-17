@@ -1,4 +1,4 @@
-const PWA_SW_VERSION = 'v28';
+const PWA_SW_VERSION = 'v29';
 const SHELL_FALLBACK_CACHE = `baf-shell-${PWA_SW_VERSION}`;
 let activeOfficePwaData = null;
 
@@ -83,7 +83,11 @@ self.addEventListener('fetch', (event) => {
         );
         return;
       }
-      event.respondWith(fetch(req, { cache: 'no-store' }));
+      // No office identity synced yet (e.g. login portal before login):
+      // serve the static manifest so the browser always gets valid
+      // manifest JSON (with related_applications for installed-app
+      // detection) instead of the SPA fallback HTML for /api/pwa-manifest.
+      event.respondWith(fetch('/manifest.json', { cache: 'no-store' }));
       return;
     }
 
