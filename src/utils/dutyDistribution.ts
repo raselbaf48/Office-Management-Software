@@ -2970,7 +2970,7 @@ export function autoAllocateDutyMatrix(
       for (let d = 0; d <= numDays; d++) {
         if (d < numDays && arr[d] > 0) { run++; continue; }
         if (run > 0) {
-          if (pkgSize === 0 && run > 1 && quota <= Math.ceil(numDays / 2)) pen += (run - 1) * 60;
+          if (pkgSize === 0 && run > 1) pen += (run - 1) * (quota <= Math.ceil(numDays / 2) ? 500 : 120);
           if (pkgSize > 0 && run !== pkgSize) pen += 25;
         }
         run = 0;
@@ -2982,8 +2982,8 @@ export function autoAllocateDutyMatrix(
       const lim = flightDailyLimits[fl];
       for (let d = 0; d < numDays; d++) {
         c += Math.pow(dailyFlightLoad[fl][d] - idealOf(fl), 2) * 4;
-        if (lim && dailyFlightLoad[fl][d] > lim.max) c += (dailyFlightLoad[fl][d] - lim.max) * 100;
-        if (lim && dailyFlightLoad[fl][d] < lim.min) c += (lim.min - dailyFlightLoad[fl][d]) * 100;
+        if (lim && dailyFlightLoad[fl][d] > lim.max) c += (dailyFlightLoad[fl][d] - lim.max) * 1000;
+        if (lim && dailyFlightLoad[fl][d] < lim.min) c += (lim.min - dailyFlightLoad[fl][d]) * 1000;
       }
       if ((flightPeriodTotals[fl] || 0) <= Math.ceil(numDays / 2)) {
         for (let d = 0; d + 1 < numDays; d++) if (dailyFlightLoad[fl][d] > 0 && dailyFlightLoad[fl][d + 1] > 0) c += 3;
@@ -3003,9 +3003,10 @@ export function autoAllocateDutyMatrix(
     let seed = 1234567;
     const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
     const totalPen = () => tables.reduce((s, tb) => s + flights.reduce((a, fl) => a + blockPen(tb, fl), 0), 0);
-    for (let iter = 0; iter < 300000; iter++) {
+    for (let iter = 0; iter < 900000; iter++) {
       const bad: { tb: WorkTable; fl: FlightName }[] = [];
       tables.forEach((tb) => flights.forEach((fl) => { if (blockPen(tb, fl) > 0) bad.push({ tb, fl }); }));
+      flights.forEach((fl) => { const lim = flightDailyLimits[fl]; if (lim && dailyFlightLoad[fl].some((v) => v > lim.max || v < lim.min)) tables.forEach((tb) => bad.push({ tb, fl })); });
       if (bad.length === 0) break;
       const pick = bad[Math.floor(rnd() * bad.length)];
       const tb = pick.tb;
@@ -3016,7 +3017,8 @@ export function autoAllocateDutyMatrix(
       for (let d = 0; d < numDays; d++) {
         if ((tb.data[f1]?.[d] || 0) > 0 && ((d > 0 && (tb.data[f1]?.[d - 1] || 0) > 0) || (d + 1 < numDays && (tb.data[f1]?.[d + 1] || 0) > 0))) runDays.push(d);
       }
-      const d1 = runDays.length ? runDays[Math.floor(rnd() * runDays.length)] : Math.floor(rnd() * numDays);
+      const overDays: number[] = []; { const lim = flightDailyLimits[f1]; for (let d = 0; d < numDays; d++) if (lim && dailyFlightLoad[f1][d] > lim.max && (tb.data[f1]?.[d] || 0) > 0) overDays.push(d); }
+      const d1 = overDays.length && rnd() < 0.6 ? overDays[Math.floor(rnd() * overDays.length)] : runDays.length ? runDays[Math.floor(rnd() * runDays.length)] : Math.floor(rnd() * numDays);
       const d2 = Math.floor(rnd() * numDays);
       if (d1 === d2) continue;
       if ((tb.data[f1]?.[d1] || 0) === 0 || (tb.data[f2]?.[d2] || 0) === 0) continue;
@@ -3027,7 +3029,7 @@ export function autoAllocateDutyMatrix(
       dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1;
       dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d1] += 1;
       const after = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
-      const temp = 2 * (1 - iter / 300000) + 0.02;
+      const temp = 30 * (1 - iter / 900000) + 0.05;
       if (iter % 2000 === 0) { const c = totalCost(); if (c < bestCost) { bestCost = c; bestSnap = snapshot(); } }
       if (after > before && rnd() > Math.exp(-(after - before) / temp)) {
         tb.data[f1][d1] += 1; tb.data[f1][d2] -= 1;
@@ -3037,6 +3039,37 @@ export function autoAllocateDutyMatrix(
       }
     }
     if (totalCost() > bestCost) restore(bestSnap);
+    // Exhaustive greedy polish: try every day-swap that reduces total cost
+    for (let round = 0; round < 40; round++) {
+      let improved = false;
+      for (const tb of tables) {
+        for (const f1 of flights) {
+          if (blockPen(tb, f1) === 0) continue;
+          for (let d1 = 0; d1 < numDays; d1++) {
+            if ((tb.data[f1]?.[d1] || 0) === 0) continue;
+            if (!((d1 > 0 && (tb.data[f1]?.[d1 - 1] || 0) > 0) || (d1 + 1 < numDays && (tb.data[f1]?.[d1 + 1] || 0) > 0))) continue;
+            for (const f2 of flights) {
+              if (f2 === f1) continue;
+              for (let d2 = 0; d2 < numDays; d2++) {
+                if (d2 === d1) continue;
+                if ((tb.data[f2]?.[d2] || 0) === 0 || (tb.data[f1]?.[d2] || 0) > 0 || (tb.data[f2]?.[d1] || 0) > 0) continue;
+                const before = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
+                tb.data[f1][d1] -= 1; tb.data[f1][d2] += 1; tb.data[f2][d2] -= 1; tb.data[f2][d1] += 1;
+                dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1; dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d1] += 1;
+                const after = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
+                if (after < before || (blockPen(tb, f1) + blockPen(tb, f2) < before - loadCost(f1) - loadCost(f2) && after - before < 900)) { improved = true; }
+                else {
+                  tb.data[f1][d1] += 1; tb.data[f1][d2] -= 1; tb.data[f2][d2] += 1; tb.data[f2][d1] -= 1;
+                  dailyFlightLoad[f1][d1] += 1; dailyFlightLoad[f1][d2] -= 1; dailyFlightLoad[f2][d2] += 1; dailyFlightLoad[f2][d1] -= 1;
+                }
+              }
+            }
+          }
+        }
+      }
+      if (!improved) break;
+    }
+
   }
 
   // Map virtual indices back onto 31-day matrix data (preserving days outside active week in Weekly mode)
