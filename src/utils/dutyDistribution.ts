@@ -898,6 +898,7 @@ export function autoAllocateDutyMatrix(
           if (dynamicTotalRem > 0 && x.rem <= 0) return false;
 
           if (!isPackage) {
+            if (x.onStreak >= 1 && x.target <= noConsecCutoff && allCandidates.some((o) => o.fl !== x.fl && o.onStreak === 0 && o.rem > 0 && o.today < o.maxAllowedToday)) return false;
             if (x.onStreak >= x.maxOnStreak && x.rem < x.daysLeft && dynamicTotalRem > x.rem) return false;
             const xLim = flightDailyLimits[x.fl];
             if (x.load >= xLim.max) {
@@ -1064,6 +1065,13 @@ export function autoAllocateDutyMatrix(
           if (aMust !== bMust) return bMust - aMust;
 
           if (a.today !== b.today) return a.today - b.today;
+
+          // SINGLE: never continue same duty consecutively when a rested flight exists
+          if (!isPackage) {
+            const aRest = a.target <= noConsecCutoff && a.onStreak >= 1 ? 1 : 0;
+            const bRest = b.target <= noConsecCutoff && b.onStreak >= 1 ? 1 : 0;
+            if (aRest !== bRest) return aRest - bRest;
+          }
 
           // Cross-duty gap: starting a duty right after/before another duty (no gap day) is last choice
           if (a.crossAdj !== b.crossAdj) return a.crossAdj - b.crossAdj;
@@ -2843,8 +2851,8 @@ export function autoAllocateDutyMatrix(
       for (let d = 0; d <= numDays; d++) {
         if (d < numDays && arr[d] > 0) { run++; continue; }
         if (run > 0) {
-          if (pkgSize > 0 && run !== pkgSize) pen += 0.75;
-          if (pkgSize === 0 && run > 1) pen += (run - 1) * 0.75;
+          if (pkgSize > 0 && run !== pkgSize) pen += 25;
+          if (pkgSize === 0 && run > 1) pen += (run - 1) * 25;
         }
         run = 0;
       }
@@ -2871,7 +2879,10 @@ export function autoAllocateDutyMatrix(
             for (let d1 = 0; d1 < numDays; d1++) {
               if ((tb.data[f1]?.[d1] || 0) === 0) continue;
               // only move out of an over-ideal day
-              if (dailyFlightLoad[f1][d1] < Math.ceil(idealOf(f1))) continue;
+              setModeForTable(tb.id);
+              const inRun = (d1 > 0 && (tb.data[f1]?.[d1 - 1] || 0) > 0) || (d1 + 1 < numDays && (tb.data[f1]?.[d1 + 1] || 0) > 0);
+              const badBlock = pkgSize === 0 ? inRun : false;
+              if (dailyFlightLoad[f1][d1] < Math.ceil(idealOf(f1)) && !badBlock) continue;
               for (let d2 = 0; d2 < numDays; d2++) {
                 if (d2 === d1 || (tb.data[f2]?.[d2] || 0) === 0) continue;
                 if ((tb.data[f1]?.[d2] || 0) > 0 || (tb.data[f2]?.[d1] || 0) > 0) continue;
@@ -2890,7 +2901,41 @@ export function autoAllocateDutyMatrix(
           }
         }
       }
-      if (!best) break;
+      if (!best) {
+        // 3-cycle repair for remaining consecutive blocks in SINGLE duties
+        let cyc: { tb: WorkTable; f: FlightName[]; d: number[]; gain: number } | null = null;
+        for (const tb of tables) {
+          setModeForTable(tb.id);
+          if (pkgSize !== 0) continue;
+          for (const f1 of flights) for (const f2 of flights) for (const f3 of flights) {
+            if (f1 === f2 || f2 === f3 || f1 === f3) continue;
+            const baseCost = loadCost(f1) + loadCost(f2) + loadCost(f3) + blockPen(tb, f1) + blockPen(tb, f2) + blockPen(tb, f3);
+            if (blockPen(tb, f1) === 0) continue;
+            for (let d1 = 0; d1 < numDays; d1++) {
+              if ((tb.data[f1]?.[d1] || 0) === 0) continue;
+              const inRun = (d1 > 0 && (tb.data[f1]?.[d1 - 1] || 0) > 0) || (d1 + 1 < numDays && (tb.data[f1]?.[d1 + 1] || 0) > 0);
+              if (!inRun) continue;
+              for (let d2 = 0; d2 < numDays; d2++) {
+                if (d2 === d1 || (tb.data[f2]?.[d2] || 0) === 0 || (tb.data[f1]?.[d2] || 0) > 0 || (tb.data[f2]?.[d1] || 0) > 0) continue;
+                for (let d3 = 0; d3 < numDays; d3++) {
+                  if (d3 === d1 || d3 === d2 || (tb.data[f3]?.[d3] || 0) === 0) continue;
+                  if ((tb.data[f2]?.[d3] || 0) > 0 || (tb.data[f3]?.[d1] || 0) > 0) continue;
+                  const mv: [FlightName, number, number][] = [[f1, d1, d2], [f2, d2, d3], [f3, d3, d1]];
+                  mv.forEach(([f, a, b]) => { tb.data[f][a] -= 1; tb.data[f][b] += 1; dailyFlightLoad[f][a] -= 1; dailyFlightLoad[f][b] += 1; });
+                  const gain = baseCost - (loadCost(f1) + loadCost(f2) + loadCost(f3) + blockPen(tb, f1) + blockPen(tb, f2) + blockPen(tb, f3));
+                  mv.forEach(([f, a, b]) => { tb.data[f][a] += 1; tb.data[f][b] -= 1; dailyFlightLoad[f][a] += 1; dailyFlightLoad[f][b] -= 1; });
+                  if (gain > 0.01 && (!cyc || gain > cyc.gain)) cyc = { tb, f: [f1, f2, f3], d: [d1, d2, d3], gain };
+                }
+              }
+            }
+          }
+        }
+        if (!cyc) break;
+        const [f1, f2, f3] = cyc.f; const [d1, d2, d3] = cyc.d;
+        const mv: [FlightName, number, number][] = [[f1, d1, d2], [f2, d2, d3], [f3, d3, d1]];
+        mv.forEach(([f, a, b]) => { cyc!.tb.data[f][a] -= 1; cyc!.tb.data[f][b] += 1; dailyFlightLoad[f][a] -= 1; dailyFlightLoad[f][b] += 1; });
+        continue;
+      }
       best.tb.data[best.f1][best.d1] -= 1; best.tb.data[best.f1][best.d2] += 1;
       best.tb.data[best.f2][best.d2] -= 1; best.tb.data[best.f2][best.d1] += 1;
       dailyFlightLoad[best.f1][best.d1] -= 1; dailyFlightLoad[best.f1][best.d2] += 1;
