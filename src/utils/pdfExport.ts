@@ -489,7 +489,7 @@ export async function exportElementToPdf({
       for (let i = 0; i < previewPages.length; i++) {
         const pageSlotEl = previewPages[i];
         const pageW = Math.max(contentWidthPx, pageSlotEl.offsetWidth || contentWidthPx, pageSlotEl.scrollWidth || contentWidthPx);
-        const pageH = Math.max(40, pageSlotEl.offsetHeight || 0, pageSlotEl.scrollHeight || 0);
+        const pageH = Math.max(40, pageSlotEl.offsetHeight || 0, pageSlotEl.scrollHeight || 0, ...Array.from(pageSlotEl.children).map((c) => (c as HTMLElement).offsetTop + (c as HTMLElement).scrollHeight)); // never clip bottom rows
 
         const renderSheet = document.createElement('div');
         renderSheet.className = 'pdf-export-sheet';

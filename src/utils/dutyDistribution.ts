@@ -1824,7 +1824,7 @@ export function autoAllocateDutyMatrix(
 
   // Step 7: Final Streak & Block Polish Pass (Single-table 2-opt + Cross-table Compensating Paired Swaps)
   const activeOpenTables = newMatrix.filter((t) => !t.isDisabled && !isStaticDailyUniformDuty(t));
-  for (let pass = 0; pass < (onlyTableId ? 0 : 2); pass++) {
+  for (let pass = 0; pass < (onlyTableId ? 0 : 1); pass++) { // 1 pass: Step 10 final repair handles residue
     let anyPassImproved = false;
 
     // 7A: Single-table 2-opt within strict dailyFlightLimits & dailyFlightHeavyLimits
@@ -1834,7 +1834,7 @@ export function autoAllocateDutyMatrix(
       const q = tableTargets[table.id] || {};
       const isTableHeavy = isHeavyDuty(table.id, table.title);
 
-      for (let iter = 0; iter < 400; iter++) {
+      for (let iter = 0; iter < 200; iter++) {
         let improved = false;
         for (let d1 = 0; d1 < numDays; d1++) {
           for (let d2 = 0; d2 < numDays; d2++) {
@@ -1909,7 +1909,7 @@ export function autoAllocateDutyMatrix(
     // 7B: Cross-table Compensating Paired Swaps:
     // Swap (f1, d1)<->(f2, d2) in table1 AND reverse-swap (f1, d2)<->(f2, d1) in table2
     // so total dailyFlightLoad stays 100% invariant on every day while total streakCost strictly decreases.
-    for (let iter = 0; iter < 150; iter++) {
+    for (let iter = 0; iter < 25; iter++) {
       let pairedImproved = false;
 
       for (const t1 of activeOpenTables) {
@@ -2009,7 +2009,7 @@ export function autoAllocateDutyMatrix(
       const q = tableTargets[table.id] || {};
       const isTableHeavy = isHeavyDuty(table.id, table.title);
 
-      for (let iter = 0; iter < 60; iter++) {
+      for (let iter = 0; iter < 25; iter++) {
         const badFlights = elig.filter((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id) >= 40000);
         if (badFlights.length === 0) break;
 
@@ -2102,597 +2102,8 @@ export function autoAllocateDutyMatrix(
       }
     }
 
-    // 7D & 7E: Transactional Slack Repair + Strict-Streak Rebalance (with separate total & heavy bound checks)
-    const getBoundViolations = () => {
-      let totalViol = 0;
-      let heavyViol = 0;
-      for (const fl of flights) {
-        const lim = flightDailyLimits[fl];
-        const hLim = flightHeavyDailyLimits[fl];
-        for (let d = 0; d < numDays; d++) {
-          const ld = dailyFlightLoad[fl][d];
-          if (ld > lim.max) totalViol += ld - lim.max;
-          if (ld < lim.min) totalViol += lim.min - ld;
-          const hLd = dailyFlightHeavyLoad[fl][d];
-          if (hLd > hLim.max) heavyViol += hLd - hLim.max;
-          if (hLd < hLim.min) heavyViol += hLim.min - hLd;
-        }
-      }
-      return { totalViol, heavyViol };
-    };
-
-    const rebalanceWithoutBreakingStreaks = (protectedTableId: string) => {
-      for (let r = 0; r < 14; r++) {
-        let changed = false;
-        for (const fl of flights) {
-          const lim = flightDailyLimits[fl];
-          const hLim = flightHeavyDailyLimits[fl];
-          for (let dBad = 0; dBad < numDays; dBad++) {
-            const overTotal = dailyFlightLoad[fl][dBad] > lim.max;
-            const underTotal = dailyFlightLoad[fl][dBad] < lim.min;
-            const overHeavy = dailyFlightHeavyLoad[fl][dBad] > hLim.max;
-            const underHeavy = dailyFlightHeavyLoad[fl][dBad] < hLim.min;
-            if (!overTotal && !underTotal && !overHeavy && !underHeavy) continue;
-
-            const needOut = overTotal || (!underTotal && overHeavy);
-            let fixed = false;
-
-            // Single-table rebalance swap keeping streakDelta <= 0
-            for (const t2 of activeOpenTables) {
-              if (t2.id === protectedTableId && r === 0) continue;
-              const isT2Heavy = isHeavyDuty(t2.id, t2.title);
-              if ((overHeavy || underHeavy) && !overTotal && !underTotal && !isT2Heavy) continue;
-              const elig2 = getEligibleForTable(t2);
-              if (!elig2.includes(fl)) continue;
-              const q2 = tableTargets[t2.id] || {};
-              const maxFl = Math.max(1, Math.ceil((q2[fl] || 0) / numDays));
-
-              for (let dGood = 0; dGood < numDays; dGood++) {
-                if (dGood === dBad) continue;
-                const dOut = needOut ? dBad : dGood;
-                const dIn = needOut ? dGood : dBad;
-                if (t2.data[fl][dOut] < 1 || t2.data[fl][dIn] > 0) continue;
-                if (t2.data[fl][dIn] + 1 > maxFl) continue;
-                if (dailyFlightLoad[fl][dIn] + 1 > lim.max) continue;
-                if (dailyFlightLoad[fl][dOut] - 1 < lim.min) continue;
-                if (isT2Heavy) {
-                  if (dailyFlightHeavyLoad[fl][dIn] + 1 > hLim.max) continue;
-                  if (dailyFlightHeavyLoad[fl][dOut] - 1 < hLim.min) continue;
-                }
-
-                for (const fOther of elig2) {
-                  if (fOther === fl) continue;
-                  if (t2.data[fOther][dIn] < 1 || t2.data[fOther][dOut] > 0) continue;
-                  const maxFO = Math.max(1, Math.ceil((q2[fOther] || 0) / numDays));
-                  if (t2.data[fOther][dOut] + 1 > maxFO) continue;
-                  const oLim = flightDailyLimits[fOther];
-                  const oHLim = flightHeavyDailyLimits[fOther];
-                  if (dailyFlightLoad[fOther][dOut] + 1 > oLim.max) continue;
-                  if (dailyFlightLoad[fOther][dIn] - 1 < oLim.min) continue;
-                  if (isT2Heavy) {
-                    if (dailyFlightHeavyLoad[fOther][dOut] + 1 > oHLim.max) continue;
-                    if (dailyFlightHeavyLoad[fOther][dIn] - 1 < oHLim.min) continue;
-                  }
-
-                  if (computeSwapStreakDelta(t2, fl, fOther, dOut, dIn) > 0) continue;
-
-                  t2.data[fl][dOut] -= 1; t2.data[fl][dIn] += 1;
-                  t2.data[fOther][dIn] -= 1; t2.data[fOther][dOut] += 1;
-                  dailyFlightLoad[fl][dOut] -= 1; dailyFlightLoad[fl][dIn] += 1;
-                  dailyFlightLoad[fOther][dIn] -= 1; dailyFlightLoad[fOther][dOut] += 1;
-                  if (isT2Heavy) {
-                    dailyFlightHeavyLoad[fl][dOut] -= 1; dailyFlightHeavyLoad[fl][dIn] += 1;
-                    dailyFlightHeavyLoad[fOther][dIn] -= 1; dailyFlightHeavyLoad[fOther][dOut] += 1;
-                  }
-                  fixed = true;
-                  changed = true;
-                  break;
-                }
-                if (fixed) break;
-              }
-              if (fixed) break;
-            }
-
-            // If still overHeavy/underHeavy without changing dailyFlightLoad, try paired heavy + light swap
-            if (!fixed && (overHeavy || underHeavy)) {
-              const heavyNeedOut = overHeavy;
-              for (const t2 of activeOpenTables) {
-                if (t2.id === protectedTableId && r === 0) continue;
-                if (!isHeavyDuty(t2.id, t2.title)) continue;
-                const elig2 = getEligibleForTable(t2);
-                if (!elig2.includes(fl)) continue;
-                const q2 = tableTargets[t2.id] || {};
-                const maxFl = Math.max(1, Math.ceil((q2[fl] || 0) / numDays));
-
-                for (let dGood = 0; dGood < numDays; dGood++) {
-                  if (dGood === dBad) continue;
-                  const dOut = heavyNeedOut ? dBad : dGood;
-                  const dIn = heavyNeedOut ? dGood : dBad;
-                  if (t2.data[fl][dOut] < 1 || t2.data[fl][dIn] > 0) continue;
-                  if (t2.data[fl][dIn] + 1 > maxFl) continue;
-                  if (dailyFlightHeavyLoad[fl][dIn] + 1 > hLim.max) continue;
-                  if (dailyFlightHeavyLoad[fl][dOut] - 1 < hLim.min) continue;
-
-                  for (const fOther of elig2) {
-                    if (fOther === fl) continue;
-                    if (t2.data[fOther][dIn] < 1 || t2.data[fOther][dOut] > 0) continue;
-                    const maxFO = Math.max(1, Math.ceil((q2[fOther] || 0) / numDays));
-                    if (t2.data[fOther][dOut] + 1 > maxFO) continue;
-                    const oHLim = flightHeavyDailyLimits[fOther];
-                    if (dailyFlightHeavyLoad[fOther][dOut] + 1 > oHLim.max) continue;
-                    if (dailyFlightHeavyLoad[fOther][dIn] - 1 < oHLim.min) continue;
-                    if (computeSwapStreakDelta(t2, fl, fOther, dOut, dIn) > 0) continue;
-
-                    for (const tL of activeOpenTables) {
-                      if (isHeavyDuty(tL.id, tL.title)) continue;
-                      const eligL = getEligibleForTable(tL);
-                      if (!eligL.includes(fl) || !eligL.includes(fOther)) continue;
-                      if (tL.data[fl][dIn] < 1 || tL.data[fl][dOut] > 0) continue;
-                      if (tL.data[fOther][dOut] < 1 || tL.data[fOther][dIn] > 0) continue;
-                      const qL = tableTargets[tL.id] || {};
-                      if (tL.data[fl][dOut] + 1 > Math.max(1, Math.ceil((qL[fl] || 0) / numDays))) continue;
-                      if (tL.data[fOther][dIn] + 1 > Math.max(1, Math.ceil((qL[fOther] || 0) / numDays))) continue;
-                      if (computeSwapStreakDelta(tL, fl, fOther, dIn, dOut) > 0) continue;
-
-                      t2.data[fl][dOut] -= 1; t2.data[fl][dIn] += 1;
-                      t2.data[fOther][dIn] -= 1; t2.data[fOther][dOut] += 1;
-                      tL.data[fl][dIn] -= 1; tL.data[fl][dOut] += 1;
-                      tL.data[fOther][dOut] -= 1; tL.data[fOther][dIn] += 1;
-                      dailyFlightHeavyLoad[fl][dOut] -= 1; dailyFlightHeavyLoad[fl][dIn] += 1;
-                      dailyFlightHeavyLoad[fOther][dIn] -= 1; dailyFlightHeavyLoad[fOther][dOut] += 1;
-                      fixed = true;
-                      changed = true;
-                      break;
-                    }
-                    if (fixed) break;
-                  }
-                  if (fixed) break;
-                }
-                if (fixed) break;
-              }
-            }
-          }
-        }
-        if (!changed) break;
-      }
-    };
-
-    const snapshotState = () => {
-      const snapTables = activeOpenTables.map((tb) => {
-        const copy: Record<string, number[]> = {};
-        flights.forEach((fl) => { copy[fl] = [...tb.data[fl]]; });
-        return copy;
-      });
-      const snapLoad: Record<string, number[]> = {};
-      const snapHeavy: Record<string, number[]> = {};
-      flights.forEach((fl) => {
-        snapLoad[fl] = [...dailyFlightLoad[fl]];
-        snapHeavy[fl] = [...dailyFlightHeavyLoad[fl]];
-      });
-      return { snapTables, snapLoad, snapHeavy };
-    };
-
-    const restoreState = (snap: ReturnType<typeof snapshotState>) => {
-      activeOpenTables.forEach((tb, idx) => { setModeForTable(tb.id);
-        flights.forEach((fl) => { tb.data[fl] = snap.snapTables[idx][fl]; });
-      });
-      flights.forEach((fl) => {
-        dailyFlightLoad[fl] = snap.snapLoad[fl];
-        dailyFlightHeavyLoad[fl] = snap.snapHeavy[fl];
-      });
-    };
-
-    // 7D: Transactional 2-flight swap + streak-safe rebalance
-    for (let iter = 0; iter < 150; iter++) {
-      let txImproved = false;
-      const baseViol = getBoundViolations();
-
-      for (const t1 of activeOpenTables) {
-        const elig1 = getEligibleForTable(t1);
-        const q1 = tableTargets[t1.id] || {};
-        const t1Heavy = isHeavyDuty(t1.id, t1.title);
-        const badFlights = elig1.filter((fl) => evalFlightStreakCost(t1.data[fl], q1[fl] || 0, t1.id) >= 40000);
-        if (badFlights.length === 0) continue;
-
-        for (const f1 of badFlights) {
-          const target1 = q1[f1] || 0;
-          const maxF1 = Math.max(1, Math.ceil(target1 / numDays));
-          for (let d1 = 0; d1 < numDays; d1++) {
-            if (t1.data[f1][d1] < 1) continue;
-            for (let d2 = 0; d2 < numDays; d2++) {
-              if (d1 === d2 || t1.data[f1][d2] > 0) continue;
-              if (t1.data[f1][d2] + 1 > maxF1) continue;
-
-              for (const f2 of elig1) {
-                if (f1 === f2) continue;
-                if (t1.data[f2][d2] < 1 || t1.data[f2][d1] > 0) continue;
-                const target2 = q1[f2] || 0;
-                const maxF2 = Math.max(1, Math.ceil(target2 / numDays));
-                if (t1.data[f2][d1] + 1 > maxF2) continue;
-
-                const delta = computeSwapStreakDelta(t1, f1, f2, d1, d2);
-                if (delta > -40000) continue;
-
-                const snap = snapshotState();
-                t1.data[f1][d1] -= 1; t1.data[f1][d2] += 1;
-                t1.data[f2][d2] -= 1; t1.data[f2][d1] += 1;
-                dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1;
-                dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d1] += 1;
-                if (t1Heavy) {
-                  dailyFlightHeavyLoad[f1][d1] -= 1; dailyFlightHeavyLoad[f1][d2] += 1;
-                  dailyFlightHeavyLoad[f2][d2] -= 1; dailyFlightHeavyLoad[f2][d1] += 1;
-                }
-
-                rebalanceWithoutBreakingStreaks(t1.id);
-
-                const afterViol = getBoundViolations();
-                if (afterViol.totalViol <= baseViol.totalViol && afterViol.heavyViol <= baseViol.heavyViol) {
-                  txImproved = true;
-                  anyPassImproved = true;
-                  break;
-                } else {
-                  restoreState(snap);
-                }
-              }
-              if (txImproved) break;
-            }
-            if (txImproved) break;
-          }
-          if (txImproved) break;
-        }
-        if (txImproved) break;
-      }
-
-      if (!txImproved) break;
-    }
-
-    // 7E: Transactional 3-Flight Intra-Table Cycle + Streak-Safe Rebalance
-    for (let iter = 0; iter < 25; iter++) {
-      let txCycleImproved = false;
-      const baseViol = getBoundViolations();
-
-      for (const table of activeOpenTables) {
-        const elig = getEligibleForTable(table);
-        if (elig.length < 3) continue;
-        const q = tableTargets[table.id] || {};
-        const isTableHeavy = isHeavyDuty(table.id, table.title);
-        const badFlights = elig.filter((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id) >= 40000);
-        if (badFlights.length === 0) continue;
-
-        let eRebalanceTries = 0;
-        for (const f1 of badFlights) {
-          const target1 = q[f1] || 0;
-          const maxF1 = Math.max(1, Math.ceil(target1 / numDays));
-          for (let d1 = 0; d1 < numDays; d1++) {
-            if (table.data[f1][d1] < 1) continue;
-            const prevOn1 = d1 > 0 && table.data[f1][d1 - 1] > 0;
-            const nextOn1 = d1 + 1 < numDays && table.data[f1][d1 + 1] > 0;
-            if (prevOn1 && nextOn1) continue;
-            for (let d2 = 0; d2 < numDays; d2++) {
-              if (d2 === d1 || table.data[f1][d2] > 0) continue;
-              if (table.data[f1][d2] + 1 > maxF1) continue;
-              const adj2 = (d2 > 0 && table.data[f1][d2 - 1] > 0) || (d2 + 1 < numDays && table.data[f1][d2 + 1] > 0);
-              if (isPackage && !adj2) continue;
-
-              for (const f2 of elig) {
-                if (f2 === f1 || table.data[f2][d2] < 1) continue;
-                const target2 = q[f2] || 0;
-                const maxF2 = Math.max(1, Math.ceil(target2 / numDays));
-
-                for (const f3 of elig) {
-                  if (f3 === f1 || f3 === f2 || table.data[f3][d1] > 0) continue;
-                  const target3 = q[f3] || 0;
-                  const maxF3 = Math.max(1, Math.ceil(target3 / numDays));
-                  if (table.data[f3][d1] + 1 > maxF3) continue;
-
-                  for (let d3 = 0; d3 < numDays; d3++) {
-                    if (d3 === d1 || d3 === d2) continue;
-                    if (table.data[f2][d3] > 0 || table.data[f3][d3] < 1) continue;
-                    if (table.data[f2][d3] + 1 > maxF2) continue;
-
-                    const sBefore =
-                      evalFlightStreakCost(table.data[f1], target1, table.id) +
-                      evalFlightStreakCost(table.data[f2], target2, table.id) +
-                      evalFlightStreakCost(table.data[f3], target3, table.id);
-
-                    table.data[f1][d1] -= 1; table.data[f1][d2] += 1;
-                    table.data[f2][d2] -= 1; table.data[f2][d3] += 1;
-                    table.data[f3][d3] -= 1; table.data[f3][d1] += 1;
-
-                    const sAfter =
-                      evalFlightStreakCost(table.data[f1], target1, table.id) +
-                      evalFlightStreakCost(table.data[f2], target2, table.id) +
-                      evalFlightStreakCost(table.data[f3], target3, table.id);
-
-                    if (sAfter + 40000 <= sBefore && eRebalanceTries < 40) {
-                      eRebalanceTries++;
-                      table.data[f1][d1] += 1; table.data[f1][d2] -= 1;
-                      table.data[f2][d2] += 1; table.data[f2][d3] -= 1;
-                      table.data[f3][d3] += 1; table.data[f3][d1] -= 1;
-
-                      const snap = snapshotState();
-                      table.data[f1][d1] -= 1; table.data[f1][d2] += 1;
-                      table.data[f2][d2] -= 1; table.data[f2][d3] += 1;
-                      table.data[f3][d3] -= 1; table.data[f3][d1] += 1;
-                      dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1;
-                      dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d3] += 1;
-                      dailyFlightLoad[f3][d3] -= 1; dailyFlightLoad[f3][d1] += 1;
-                      if (isTableHeavy) {
-                        dailyFlightHeavyLoad[f1][d1] -= 1; dailyFlightHeavyLoad[f1][d2] += 1;
-                        dailyFlightHeavyLoad[f2][d2] -= 1; dailyFlightHeavyLoad[f2][d3] += 1;
-                        dailyFlightHeavyLoad[f3][d3] -= 1; dailyFlightHeavyLoad[f3][d1] += 1;
-                      }
-
-                      rebalanceWithoutBreakingStreaks(table.id);
-
-                      const afterViol = getBoundViolations();
-                      if (afterViol.totalViol <= baseViol.totalViol && afterViol.heavyViol <= baseViol.heavyViol) {
-                        txCycleImproved = true;
-                        anyPassImproved = true;
-                        break;
-                      } else {
-                        restoreState(snap);
-                      }
-                    } else {
-                      table.data[f1][d1] += 1; table.data[f1][d2] -= 1;
-                      table.data[f2][d2] += 1; table.data[f2][d3] -= 1;
-                      table.data[f3][d3] += 1; table.data[f3][d1] -= 1;
-                    }
-                  }
-                  if (txCycleImproved) break;
-                }
-                if (txCycleImproved) break;
-              }
-              if (txCycleImproved) break;
-            }
-            if (txCycleImproved) break;
-          }
-          if (txCycleImproved) break;
-        }
-        if (txCycleImproved) break;
-      }
-
-      if (!txCycleImproved) break;
-    }
-
-    // 7F: Transactional 2-Day Block Swap (PACKAGE) + Depth-2 Double-Swap Chain
-    if (isPackage) {
-      for (let iter = 0; iter < 60; iter++) {
-        let blockSwapped = false;
-        const baseViol = getBoundViolations();
-
-        for (const table of activeOpenTables) {
-          const elig = getEligibleForTable(table);
-          const q = tableTargets[table.id] || {};
-          const isTableHeavy = isHeavyDuty(table.id, table.title);
-          const badFlights = elig.filter((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id) >= 40000);
-          if (badFlights.length === 0) continue;
-
-          for (const f1 of badFlights) {
-            const target1 = q[f1] || 0;
-            const maxF1 = Math.max(1, Math.ceil(target1 / numDays));
-            for (let dA = 0; dA + 1 < numDays; dA++) {
-              if (table.data[f1][dA] < 1 || table.data[f1][dA + 1] < 1) continue;
-              for (let dB = 0; dB + 1 < numDays; dB++) {
-                if (Math.abs(dA - dB) <= 1) continue;
-                if (table.data[f1][dB] > 0 || table.data[f1][dB + 1] > 0) continue;
-                if (table.data[f1][dB] + 1 > maxF1 || table.data[f1][dB + 1] + 1 > maxF1) continue;
-
-                for (const f2 of elig) {
-                  if (f2 === f1) continue;
-                  if (table.data[f2][dB] < 1 || table.data[f2][dB + 1] < 1) continue;
-                  if (table.data[f2][dA] > 0 || table.data[f2][dA + 1] > 0) continue;
-                  const target2 = q[f2] || 0;
-                  const maxF2 = Math.max(1, Math.ceil(target2 / numDays));
-                  if (table.data[f2][dA] + 1 > maxF2 || table.data[f2][dA + 1] + 1 > maxF2) continue;
-
-                  const sBefore =
-                    evalFlightStreakCost(table.data[f1], target1, table.id) +
-                    evalFlightStreakCost(table.data[f2], target2, table.id);
-
-                  table.data[f1][dA] -= 1; table.data[f1][dA + 1] -= 1;
-                  table.data[f1][dB] += 1; table.data[f1][dB + 1] += 1;
-                  table.data[f2][dB] -= 1; table.data[f2][dB + 1] -= 1;
-                  table.data[f2][dA] += 1; table.data[f2][dA + 1] += 1;
-
-                  const sAfter =
-                    evalFlightStreakCost(table.data[f1], target1, table.id) +
-                    evalFlightStreakCost(table.data[f2], target2, table.id);
-
-                  table.data[f1][dA] += 1; table.data[f1][dA + 1] += 1;
-                  table.data[f1][dB] -= 1; table.data[f1][dB + 1] -= 1;
-                  table.data[f2][dB] += 1; table.data[f2][dB + 1] += 1;
-                  table.data[f2][dA] -= 1; table.data[f2][dA + 1] -= 1;
-
-                  if (sAfter + 40000 <= sBefore) {
-                    const snap = snapshotState();
-                    table.data[f1][dA] -= 1; table.data[f1][dA + 1] -= 1;
-                    table.data[f1][dB] += 1; table.data[f1][dB + 1] += 1;
-                    table.data[f2][dB] -= 1; table.data[f2][dB + 1] -= 1;
-                    table.data[f2][dA] += 1; table.data[f2][dA + 1] += 1;
-                    dailyFlightLoad[f1][dA] -= 1; dailyFlightLoad[f1][dA + 1] -= 1;
-                    dailyFlightLoad[f1][dB] += 1; dailyFlightLoad[f1][dB + 1] += 1;
-                    dailyFlightLoad[f2][dB] -= 1; dailyFlightLoad[f2][dB + 1] -= 1;
-                    dailyFlightLoad[f2][dA] += 1; dailyFlightLoad[f2][dA + 1] += 1;
-                    if (isTableHeavy) {
-                      dailyFlightHeavyLoad[f1][dA] -= 1; dailyFlightHeavyLoad[f1][dA + 1] -= 1;
-                      dailyFlightHeavyLoad[f1][dB] += 1; dailyFlightHeavyLoad[f1][dB + 1] += 1;
-                      dailyFlightHeavyLoad[f2][dB] -= 1; dailyFlightHeavyLoad[f2][dB + 1] -= 1;
-                      dailyFlightHeavyLoad[f2][dA] += 1; dailyFlightHeavyLoad[f2][dA + 1] += 1;
-                    }
-
-                    rebalanceWithoutBreakingStreaks(table.id);
-
-                    const afterViol = getBoundViolations();
-                    if (afterViol.totalViol <= baseViol.totalViol && afterViol.heavyViol <= baseViol.heavyViol) {
-                      blockSwapped = true;
-                      anyPassImproved = true;
-                      break;
-                    } else {
-                      restoreState(snap);
-                    }
-                  }
-                }
-                if (blockSwapped) break;
-              }
-              if (blockSwapped) break;
-            }
-            if (blockSwapped) break;
-          }
-          if (blockSwapped) break;
-        }
-        if (!blockSwapped) break;
-      }
-    }
-
-    // 7F-2: Transactional Depth-2 Swap Chain (allows Swap1 to break f2 temporarily so Swap2 heals f2)
-    for (let iter = 0; iter < 15; iter++) {
-      let chainImproved = false;
-      const baseViol = getBoundViolations();
-
-      for (const table of activeOpenTables) {
-        const elig = getEligibleForTable(table);
-        if (elig.length < 2) continue;
-        const q = tableTargets[table.id] || {};
-        const isTableHeavy = isHeavyDuty(table.id, table.title);
-        const badFlights = elig.filter((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id) >= 40000);
-        if (badFlights.length === 0) continue;
-
-        let rebalanceTries = 0;
-        const origTotal = elig.reduce((sum, fl) => sum + evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id), 0);
-
-        for (const f1 of badFlights) {
-          const t1 = q[f1] || 0;
-          const maxF1 = Math.max(1, Math.ceil(t1 / numDays));
-          const d1Cands: number[] = [];
-          for (let d = 0; d < numDays; d++) {
-            if (table.data[f1][d] >= 1) {
-              const prevOn = d > 0 && table.data[f1][d - 1] > 0;
-              const nextOn = d + 1 < numDays && table.data[f1][d + 1] > 0;
-              if (!prevOn || !nextOn) d1Cands.push(d);
-            }
-          }
-          const d2Cands: number[] = [];
-          for (let d = 0; d < numDays; d++) {
-            if (table.data[f1][d] === 0 && 1 <= maxF1) {
-              const adj = (d > 0 && table.data[f1][d - 1] > 0) || (d + 1 < numDays && table.data[f1][d + 1] > 0);
-              if (isPackage ? adj : !adj) d2Cands.push(d);
-            }
-          }
-
-          for (const d1 of d1Cands) {
-            for (const d2 of d2Cands) {
-              if (d1 === d2) continue;
-              for (const f2 of elig) {
-                if (f2 === f1 || table.data[f2][d2] < 1 || table.data[f2][d1] > 0) continue;
-                const t2 = q[f2] || 0;
-                const maxF2 = Math.max(1, Math.ceil(t2 / numDays));
-                if (table.data[f2][d1] + 1 > maxF2) continue;
-
-                const s1Before = evalFlightStreakCost(table.data[f1], t1, table.id);
-                table.data[f1][d1] -= 1; table.data[f1][d2] += 1;
-                table.data[f2][d2] -= 1; table.data[f2][d1] += 1;
-                const s1After = evalFlightStreakCost(table.data[f1], t1, table.id);
-
-                if (s1After < s1Before) {
-                  let foundSecond = false;
-                  const f2CostAfterSwap1 = evalFlightStreakCost(table.data[f2], t2, table.id);
-                  if (f2CostAfterSwap1 >= 40000) {
-                    const dACands: number[] = [];
-                    for (let d = 0; d < numDays; d++) {
-                      if (table.data[f2][d] >= 1) {
-                        const p = d > 0 && table.data[f2][d - 1] > 0;
-                        const n = d + 1 < numDays && table.data[f2][d + 1] > 0;
-                        if (!p || !n) dACands.push(d);
-                      }
-                    }
-                    const dBCands: number[] = [];
-                    for (let d = 0; d < numDays; d++) {
-                      if (table.data[f2][d] === 0 && 1 <= maxF2) {
-                        const adj = (d > 0 && table.data[f2][d - 1] > 0) || (d + 1 < numDays && table.data[f2][d + 1] > 0);
-                        if (isPackage ? adj : !adj) dBCands.push(d);
-                      }
-                    }
-
-                    for (const dA of dACands) {
-                      for (const dB of dBCands) {
-                        if (dA === dB) continue;
-                        for (const f3 of elig) {
-                          if (f3 === f2 || table.data[f3][dB] < 1 || table.data[f3][dA] > 0) continue;
-                          const t3 = q[f3] || 0;
-                          if (table.data[f3][dA] + 1 > Math.max(1, Math.ceil(t3 / numDays))) continue;
-
-                          table.data[f2][dA] -= 1; table.data[f2][dB] += 1;
-                          table.data[f3][dB] -= 1; table.data[f3][dA] += 1;
-
-                          const newTotal = elig.reduce((sum, fl) => sum + evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id), 0);
-
-                          if (newTotal + 40000 <= origTotal && rebalanceTries < 25) {
-                            rebalanceTries++;
-                            table.data[f2][dA] += 1; table.data[f2][dB] -= 1;
-                            table.data[f3][dB] += 1; table.data[f3][dA] -= 1;
-                            table.data[f1][d1] += 1; table.data[f1][d2] -= 1;
-                            table.data[f2][d2] += 1; table.data[f2][d1] -= 1;
-
-                            const snap = snapshotState();
-                            table.data[f1][d1] -= 1; table.data[f1][d2] += 1;
-                            table.data[f2][d2] -= 1; table.data[f2][d1] += 1;
-                            table.data[f2][dA] -= 1; table.data[f2][dB] += 1;
-                            table.data[f3][dB] -= 1; table.data[f3][dA] += 1;
-
-                            dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1;
-                            dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d1] += 1;
-                            dailyFlightLoad[f2][dA] -= 1; dailyFlightLoad[f2][dB] += 1;
-                            dailyFlightLoad[f3][dB] -= 1; dailyFlightLoad[f3][dA] += 1;
-                            if (isTableHeavy) {
-                              dailyFlightHeavyLoad[f1][d1] -= 1; dailyFlightHeavyLoad[f1][d2] += 1;
-                              dailyFlightHeavyLoad[f2][d2] -= 1; dailyFlightHeavyLoad[f2][d1] += 1;
-                              dailyFlightHeavyLoad[f2][dA] -= 1; dailyFlightHeavyLoad[f2][dB] += 1;
-                              dailyFlightHeavyLoad[f3][dB] -= 1; dailyFlightHeavyLoad[f3][dA] += 1;
-                            }
-
-                            rebalanceWithoutBreakingStreaks(table.id);
-
-                            const afterViol = getBoundViolations();
-                            if (afterViol.totalViol <= baseViol.totalViol && afterViol.heavyViol <= baseViol.heavyViol) {
-                              chainImproved = true;
-                              anyPassImproved = true;
-                              foundSecond = true;
-                              break;
-                            } else {
-                              restoreState(snap);
-                              table.data[f1][d1] -= 1; table.data[f1][d2] += 1;
-                              table.data[f2][d2] -= 1; table.data[f2][d1] += 1;
-                            }
-                          } else {
-                            table.data[f2][dA] += 1; table.data[f2][dB] -= 1;
-                            table.data[f3][dB] += 1; table.data[f3][dA] -= 1;
-                          }
-                        }
-                        if (foundSecond) break;
-                      }
-                      if (foundSecond) break;
-                    }
-                  }
-                }
-
-                if (chainImproved) break;
-                // Rollback Swap1 if Swap2 didn't commit
-                table.data[f1][d1] += 1; table.data[f1][d2] -= 1;
-                table.data[f2][d2] += 1; table.data[f2][d1] -= 1;
-              }
-              if (chainImproved) break;
-            }
-            if (chainImproved) break;
-          }
-          if (chainImproved) break;
-        }
-        if (chainImproved) break;
-      }
-
-      if (!chainImproved) break;
-    }
-
+    // 7D-7F transactional polish removed for speed: Step 10 final repair
+    // (quota/band/cell-cap/run) covers the same ground far cheaper.
     if (!anyPassImproved) break;
   }
 
@@ -2867,7 +2278,9 @@ export function autoAllocateDutyMatrix(
       }
       return pen;
     };
-    const loadCost = (fl: FlightName) => {
+    const maxSerAll = Math.max(1, ...tables.map((tb) => tb.serNo || 1));
+    const hardnessOf = new Map(tables.map((tb) => [tb.id, maxSerAll - (tb.serNo || maxSerAll) + 1]));
+    const loadCost = (fl: FlightName, cheap = false) => {
       let c = 0;
       for (let d = 0; d < numDays; d++) c += Math.pow(dailyFlightLoad[fl][d] - idealOf(fl), 2) * 4;
       // low-total flights: keep gap days (no consecutive duty days)
@@ -2884,7 +2297,7 @@ export function autoAllocateDutyMatrix(
         for (const f1 of flights) {
           for (const f2 of flights) {
             if (f1 === f2) continue;
-            const baseCost = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
+            const baseCost = loadCost(f1, true) + loadCost(f2, true) + blockPen(tb, f1) + blockPen(tb, f2);
             for (let d1 = 0; d1 < numDays; d1++) {
               if ((tb.data[f1]?.[d1] || 0) === 0) continue;
               // only move out of an over-ideal day
@@ -2899,7 +2312,7 @@ export function autoAllocateDutyMatrix(
                 tb.data[f2][d2] -= 1; tb.data[f2][d1] += 1;
                 dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1;
                 dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d1] += 1;
-                const gain = baseCost - (loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2));
+                const gain = baseCost - (loadCost(f1, true) + loadCost(f2, true) + blockPen(tb, f1) + blockPen(tb, f2));
                 tb.data[f1][d1] += 1; tb.data[f1][d2] -= 1;
                 tb.data[f2][d2] += 1; tb.data[f2][d1] -= 1;
                 dailyFlightLoad[f1][d1] += 1; dailyFlightLoad[f1][d2] -= 1;
@@ -2918,7 +2331,7 @@ export function autoAllocateDutyMatrix(
           if (pkgSize !== 0) continue;
           for (const f1 of flights) for (const f2 of flights) for (const f3 of flights) {
             if (f1 === f2 || f2 === f3 || f1 === f3) continue;
-            const baseCost = loadCost(f1) + loadCost(f2) + loadCost(f3) + blockPen(tb, f1) + blockPen(tb, f2) + blockPen(tb, f3);
+            const baseCost = loadCost(f1, true) + loadCost(f2, true) + loadCost(f3) + blockPen(tb, f1) + blockPen(tb, f2) + blockPen(tb, f3);
             const lim1 = flightDailyLimits[f1];
           const outBand = lim1 && dailyFlightLoad[f1].some((v) => v > lim1.max || v < lim1.min);
           if (blockPen(tb, f1) === 0 && !outBand) continue;
@@ -2933,7 +2346,7 @@ export function autoAllocateDutyMatrix(
                   if ((tb.data[f2]?.[d3] || 0) > 0 || (tb.data[f3]?.[d1] || 0) > 0) continue;
                   const mv: [FlightName, number, number][] = [[f1, d1, d2], [f2, d2, d3], [f3, d3, d1]];
                   mv.forEach(([f, a, b]) => { tb.data[f][a] -= 1; tb.data[f][b] += 1; dailyFlightLoad[f][a] -= 1; dailyFlightLoad[f][b] += 1; });
-                  const gain = baseCost - (loadCost(f1) + loadCost(f2) + loadCost(f3) + blockPen(tb, f1) + blockPen(tb, f2) + blockPen(tb, f3));
+                  const gain = baseCost - (loadCost(f1, true) + loadCost(f2, true) + loadCost(f3) + blockPen(tb, f1) + blockPen(tb, f2) + blockPen(tb, f3));
                   mv.forEach(([f, a, b]) => { tb.data[f][a] += 1; tb.data[f][b] -= 1; dailyFlightLoad[f][a] += 1; dailyFlightLoad[f][b] -= 1; });
                   if (gain > 0.01 && (!cyc || gain > cyc.gain)) cyc = { tb, f: [f1, f2, f3], d: [d1, d2, d3], gain };
                 }
@@ -3092,7 +2505,9 @@ export function autoAllocateDutyMatrix(
       }
       return pen;
     };
-    const loadCost = (fl: FlightName) => {
+    const maxSerAll = Math.max(1, ...tables.map((tb) => tb.serNo || 1));
+    const hardnessOf = new Map(tables.map((tb) => [tb.id, maxSerAll - (tb.serNo || maxSerAll) + 1]));
+    const loadCost = (fl: FlightName, cheap = false) => {
       let c = 0;
       const lim = flightDailyLimits[fl];
       for (let d = 0; d < numDays; d++) {
@@ -3102,11 +2517,10 @@ export function autoAllocateDutyMatrix(
       }
       // Heavy days (load above floor average) should carry low-difficulty
       // (high Ser No) duties: penalize hard duties on heavy days.
-      {
+      if (!cheap) {
         const floorAvg = Math.floor((flightPeriodTotals[fl] || 0) / numDays);
-        const maxSer = Math.max(1, ...tables.map((tb) => tb.serNo || 1));
         for (const tb of tables) {
-          const hardness = maxSer - (tb.serNo || maxSer) + 1;
+          const hardness = hardnessOf.get(tb.id) || 1;
           for (let d = 0; d < numDays; d++) {
             const excess = dailyFlightLoad[fl][d] - floorAvg;
             if (excess > 0 && (tb.data[fl]?.[d] || 0) > 0) c += excess * hardness * 6;
@@ -3132,7 +2546,7 @@ export function autoAllocateDutyMatrix(
     const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
     const totalPen = () => tables.reduce((s, tb) => s + flights.reduce((a, fl) => a + blockPen(tb, fl), 0), 0);
     let badCache: { tb: WorkTable; fl: FlightName }[] = [];
-    for (let iter = 0; iter < 30000; iter++) {
+    for (let iter = 0; iter < 3000; iter++) {
       if (iter % 400 === 0) {
         badCache = [];
         tables.forEach((tb) => flights.forEach((fl) => { if (blockPen(tb, fl) > 0) badCache.push({ tb, fl }); }));
@@ -3156,13 +2570,13 @@ export function autoAllocateDutyMatrix(
       if (d1 === d2) continue;
       if ((tb.data[f1]?.[d1] || 0) === 0 || (tb.data[f2]?.[d2] || 0) === 0) continue;
       if ((tb.data[f1]?.[d2] || 0) > 0 || (tb.data[f2]?.[d1] || 0) > 0) continue;
-      const before = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
+      const before = loadCost(f1, true) + loadCost(f2, true) + blockPen(tb, f1) + blockPen(tb, f2);
       tb.data[f1][d1] -= 1; tb.data[f1][d2] += 1;
       tb.data[f2][d2] -= 1; tb.data[f2][d1] += 1;
       dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1;
       dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d1] += 1;
-      const after = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
-      const temp = 30 * (1 - iter / 30000) + 0.05;
+      const after = loadCost(f1, true) + loadCost(f2, true) + blockPen(tb, f1) + blockPen(tb, f2);
+      const temp = 30 * (1 - iter / 3000) + 0.05;
       if (iter % 2000 === 0) { const c = totalCost(); if (c < bestCost) { bestCost = c; bestSnap = snapshot(); } }
       if (after > before && rnd() > Math.exp(-(after - before) / temp)) {
         tb.data[f1][d1] += 1; tb.data[f1][d2] -= 1;
@@ -3176,7 +2590,7 @@ export function autoAllocateDutyMatrix(
     // blockPen includes the near-hard cell-cap penalty, so this polish can
     // never re-stack a 2 into a cell while another date is empty.
     const runGreedyPolish = () => {
-    for (let round = 0; round < 6; round++) {
+    for (let round = 0; round < 4; round++) {
       let improved = false;
       for (const tb of tables) {
         for (const f1 of flights) {
@@ -3194,11 +2608,11 @@ export function autoAllocateDutyMatrix(
               for (let d2 = 0; d2 < numDays; d2++) {
                 if (d2 === d1) continue;
                 if ((tb.data[f2]?.[d2] || 0) === 0 || (tb.data[f1]?.[d2] || 0) >= 2 || (tb.data[f2]?.[d1] || 0) >= 2) continue;
-                const before = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
+                const before = loadCost(f1, true) + loadCost(f2, true) + blockPen(tb, f1) + blockPen(tb, f2);
                 tb.data[f1][d1] -= 1; tb.data[f1][d2] += 1; tb.data[f2][d2] -= 1; tb.data[f2][d1] += 1;
                 dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1; dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d1] += 1;
-                const after = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
-                if (after < before || (blockPen(tb, f1) + blockPen(tb, f2) < before - loadCost(f1) - loadCost(f2) && after - before < 900)) { improved = true; }
+                const after = loadCost(f1, true) + loadCost(f2, true) + blockPen(tb, f1) + blockPen(tb, f2);
+                if (after < before || (blockPen(tb, f1) + blockPen(tb, f2) < before - loadCost(f1, true) - loadCost(f2, true) && after - before < 900)) { improved = true; }
                 else {
                   tb.data[f1][d1] += 1; tb.data[f1][d2] -= 1; tb.data[f2][d2] += 1; tb.data[f2][d1] -= 1;
                   dailyFlightLoad[f1][d1] += 1; dailyFlightLoad[f1][d2] -= 1; dailyFlightLoad[f2][d2] += 1; dailyFlightLoad[f2][d1] -= 1;
@@ -3257,7 +2671,7 @@ export function autoAllocateDutyMatrix(
                 applySwap(tb, f1, d1, f2, d2, 1);
                 const gain = v0 - bandViolation();
                 const cellAfter = cellCapPen(tb, f1) + cellCapPen(tb, f2);
-                const cost = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2) + stack * 10000;
+                const cost = loadCost(f1, true) + loadCost(f2, true) + blockPen(tb, f1) + blockPen(tb, f2) + stack * 10000;
                 applySwap(tb, f1, d1, f2, d2, -1);
                 if (cellAfter > cellBefore) continue;
                 if (gain > 0 && (!best || gain > best.gain || (gain === best.gain && cost < best.cost))) {
@@ -3343,7 +2757,7 @@ export function autoAllocateDutyMatrix(
                   swap(tb, f1, d1, f2, d2, 1);
                   const gain = localPen0 - (cellCapPen(tb, f1) + cellCapPen(tb, f2));
                   const bandDelta = bandViolation() - band0;
-                  const cost = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
+                  const cost = loadCost(f1, true) + loadCost(f2, true) + blockPen(tb, f1) + blockPen(tb, f2);
                   swap(tb, f1, d1, f2, d2, -1);
                   if (gain > 0 && (!best || gain > best.gain || (gain === best.gain && (bandDelta < best.bandDelta || (bandDelta === best.bandDelta && cost < best.cost))))) {
                     best = { tb, f1, d1, f2, d2, gain, bandDelta, cost };
@@ -3423,7 +2837,7 @@ export function autoAllocateDutyMatrix(
                   swap(tb, f1, d1, f2, d2, 1);
                   const gain = localRun0 - (runPenOf(tb, f1) + runPenOf(tb, f2));
                   const cellDelta = (cellCapPen(tb, f1) + cellCapPen(tb, f2)) - localCell0;
-                  const cost = loadCost(f1) + loadCost(f2);
+                  const cost = loadCost(f1, true) + loadCost(f2, true);
                   swap(tb, f1, d1, f2, d2, -1);
                   if (gain > 0 && cellDelta <= 0 && (!best || gain > best.gain || (gain === best.gain && cost < best.cost))) {
                     best = { tb, f1, d1, f2, d2, gain, cost };

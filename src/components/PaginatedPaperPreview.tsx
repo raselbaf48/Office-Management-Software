@@ -96,7 +96,7 @@ function pruneClonedPageSlice(
           if (trRect.height === 0 && trRect.width === 0) continue;
           const trTop = (trRect.top - srcTop) / rectScaleY;
           const trBottom = (trRect.bottom - srcTop) / rectScaleY;
-          if (trBottom <= sliceStartPx + 1.5 && trTop < sliceStartPx - 1) {
+          if (trBottom <= sliceStartPx + 1.5) { // row fully above slice: never repeat on next page
             cloneTr.remove();
           } else if (!isLastPage && trTop >= sliceEndPx - 0.5) {
             cloneTr.remove();
@@ -254,14 +254,14 @@ function buildSyncedRepeatedThead(
   }
 
   const tblWrap = document.createElement('div');
-  tblWrap.style.width = `${tblWidth}px`;
-  tblWrap.style.marginLeft = `${tblLeftOffset}px`;
+  tblWrap.style.width = '100%';
+  tblWrap.style.marginLeft = '0px';
   tblWrap.style.overflow = 'visible';
 
   const clonedTbl = origTbl.cloneNode(false) as HTMLTableElement;
-  clonedTbl.style.width = `${tblWidth}px`;
-  clonedTbl.style.minWidth = `${tblWidth}px`;
-  clonedTbl.style.maxWidth = `${tblWidth}px`;
+  clonedTbl.style.width = '100%';
+  clonedTbl.style.minWidth = '100%';
+  clonedTbl.style.maxWidth = '100%';
   clonedTbl.style.tableLayout = 'fixed';
   clonedTbl.style.borderCollapse = 'collapse';
   clonedTbl.style.margin = '0';
@@ -269,10 +269,8 @@ function buildSyncedRepeatedThead(
   const colgroup = document.createElement('colgroup');
   for (let c = 0; c < totalCols; c++) {
     const col = document.createElement('col');
-    const wStr = `${colWidths[c].toFixed(3)}px`;
+    const wStr = `${((colWidths[c] / Math.max(1, tblWidth)) * 100).toFixed(4)}%`;
     col.style.width = wStr;
-    col.style.minWidth = wStr;
-    col.style.maxWidth = wStr;
     colgroup.appendChild(col);
   }
   clonedTbl.appendChild(colgroup);
@@ -410,7 +408,7 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
         }
       }
       const nextContentScale = nextContentWidth > usableWidthPx + 2 ? usableWidthPx / nextContentWidth : 1;
-      const nextEffectiveUsableHeight = Math.max(240, Math.floor((usableHeightPx - 6) / nextContentScale));
+      const nextEffectiveUsableHeight = Math.max(240, Math.floor((usableHeightPx - 36) / nextContentScale)); // bottom safety margin: last rows never clip
 
       const nextSlices = forceSinglePage
         ? [
@@ -602,16 +600,14 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
           const bodyColgroup = document.createElement('colgroup');
           for (let c = 0; c < syncedTableMeta.colWidths.length; c++) {
             const col = document.createElement('col');
-            const wStr = `${syncedTableMeta.colWidths[c].toFixed(3)}px`;
+            const wStr = `${((syncedTableMeta.colWidths[c] / Math.max(1, syncedTableMeta.tblWidth)) * 100).toFixed(4)}%`;
             col.style.width = wStr;
-            col.style.minWidth = wStr;
-            col.style.maxWidth = wStr;
             bodyColgroup.appendChild(col);
           }
           targetBodyTbl.insertBefore(bodyColgroup, targetBodyTbl.firstChild);
-          targetBodyTbl.style.width = `${syncedTableMeta.tblWidth}px`;
-          targetBodyTbl.style.minWidth = `${syncedTableMeta.tblWidth}px`;
-          targetBodyTbl.style.maxWidth = `${syncedTableMeta.tblWidth}px`;
+          targetBodyTbl.style.width = '100%';
+          targetBodyTbl.style.minWidth = '100%';
+          targetBodyTbl.style.maxWidth = '100%';
           targetBodyTbl.style.tableLayout = 'fixed';
           targetBodyTbl.style.borderCollapse = 'collapse';
         }

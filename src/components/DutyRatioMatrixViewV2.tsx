@@ -488,6 +488,11 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
   const [settingsTab, setSettingsTab] = useState<'Overall' | 'Mechanics' | 'Avionics' | 'GCS' | null>(null);
   const [editingCalendar, setEditingCalendar] = useState<{tableIdx: number, flight: FlightName} | null>(null);
   const [autoAllocateToast, setAutoAllocateToast] = useState<boolean>(false);
+  const [allocBusy, setAllocBusy] = useState<boolean>(false);
+  const runAllocationAfterPaint = (fn: () => void) => {
+    setAllocBusy(true);
+    requestAnimationFrame(() => setTimeout(() => { try { fn(); } finally { setAllocBusy(false); } }, 30));
+  };
   const [allocMenuOpen, setAllocMenuOpen] = useState<boolean>(false);
   const [allocAutoOpen, setAllocAutoOpen] = useState<boolean>(false);
   const [allocationKind, setAllocationKind] = useState<'MANUAL' | 'AUTO'>(() => {
@@ -522,7 +527,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
     setAllocationKind('AUTO');
     setAllocMenuOpen(false);
     setAllocAutoOpen(false);
-    handleTriggerAutoAllocate(mode);
+    runAllocationAfterPaint(() => handleTriggerAutoAllocate(mode));
   };
   // Manual cell edit confirmation: when Allocation is Auto (Single/Double/
   // Triple), the first manual touch asks for confirmation; confirming
@@ -575,13 +580,13 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
       ? `Weekly (${formatShortDate(weeklyStartDate)} – ${formatShortDate(weeklyEndDate)}) • `
       : '';
     setAllocatedModeInfo({
-      mode: `${periodPrefix}${allocMode === 'PACKAGE2' ? '02 x Package (টানা ২ দিন)' : allocMode === 'PACKAGE3' ? '03 x Package (টানা ৩ দিন)' : '01 x Single Duty (Gap System)'}`,
+      mode: `Allocation Successful — ${allocMode === 'PACKAGE2' ? 'Double' : allocMode === 'PACKAGE3' ? 'Triple' : 'Single'}`,
       desc: allocMode === 'SINGLE'
         ? 'Duties spread out with optimal rest gaps between days. Click Save to apply.'
         : 'Duties grouped into consecutive-day packages. Click Save to apply.',
     });
     setAutoAllocateToast(true);
-    setTimeout(() => setAutoAllocateToast(false), 4000);
+    setTimeout(() => setAutoAllocateToast(false), 3000);
   };
 
   const handleAllocateSingleDuty = (tableId: string, allocMode: AllocationMode) => {
@@ -611,12 +616,12 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
     handleRatioCalculated(allocatedMatrix);
     const dutyTitle = matrix.find((tb) => tb.id === tableId)?.title || '';
     setAllocatedModeInfo({
-      mode: `${dutyTitle} • ${allocMode === 'PACKAGE2' ? '02 x Package' : allocMode === 'PACKAGE3' ? '03 x Package' : '01 x Single Duty'}`,
+      mode: `Allocation Successful — ${dutyTitle} • ${allocMode === 'PACKAGE2' ? 'Double' : allocMode === 'PACKAGE3' ? 'Triple' : 'Single'}`,
 desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু এই ডিউটি ${allocModeLabel(allocMode)} — আবার Auto Allocate হয়েছে। Click Save to apply.`,
     });
     setGearTableId(null);
     setAutoAllocateToast(true);
-    setTimeout(() => setAutoAllocateToast(false), 4000);
+    setTimeout(() => setAutoAllocateToast(false), 3000);
   };
 
   const daysArray = Array.from({ length: 31 }, (_, i) => i + 1);
@@ -1434,7 +1439,7 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
               <div className="fixed top-20 right-4 z-50 bg-emerald-600 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center space-x-3 border border-emerald-400/40 animate-in fade-in slide-in-from-top-4">
                 <Sparkles className="w-5 h-5 text-amber-300 shrink-0" />
                 <div>
-                  <div className="font-bold text-sm">{allocatedModeInfo.mode} Complete!</div>
+                  <div className="font-bold text-sm">{allocatedModeInfo.mode}</div>
                   <div className="text-xs text-emerald-100">{allocatedModeInfo.desc}</div>
                 </div>
               </div>
@@ -1507,12 +1512,13 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
                 <div className="relative">
                   <button
                     type="button"
+                    disabled={allocBusy}
                     onClick={() => { setAllocMenuOpen(!allocMenuOpen); setAllocAutoOpen(false); }}
-                    className="flex items-center space-x-2 px-4 py-2 rounded-xl text-sm font-bold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white shadow-sm hover:shadow-md transition-all cursor-pointer"
+                    className="flex items-center space-x-2 px-4 py-2 rounded-xl text-sm font-bold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white shadow-sm hover:shadow-md transition-all cursor-pointer disabled:opacity-70"
                     title="Allocation: Manual or Auto (Single / Double / Triple)"
                   >
-                    <Sparkles className="w-4 h-4 text-amber-300" />
-                    <span>Allocation: {allocationLabel}</span>
+                    {allocBusy ? <span className="w-4 h-4 rounded-full border-2 border-white/40 border-t-white animate-spin" /> : <Sparkles className="w-4 h-4 text-amber-300" />}
+                    <span>{allocBusy ? 'Allocating…' : `Allocation: ${allocationLabel}`}</span>
                     <ChevronDown className={`w-4 h-4 transition-transform ${allocMenuOpen ? 'rotate-180' : ''}`} />
                   </button>
                   {allocMenuOpen && (
@@ -2765,7 +2771,7 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
       <AutoAllocateModal
         isOpen={gearTableId !== null}
         onClose={() => setGearTableId(null)}
-        onSelectMode={(mode) => { if (gearTableId) handleAllocateSingleDuty(gearTableId, mode); }}
+        onSelectMode={(mode) => { const gid = gearTableId; setGearTableId(null); if (gid) runAllocationAfterPaint(() => handleAllocateSingleDuty(gid, mode)); }}
         ratioPeriodMode={ratioPeriodMode}
         weeklyRangeLabel={`${formatShortDate(weeklyStartDate)} – ${formatShortDate(weeklyEndDate)}`}
         dutyTitle={matrix.find((tb) => tb.id === gearTableId)?.title}
