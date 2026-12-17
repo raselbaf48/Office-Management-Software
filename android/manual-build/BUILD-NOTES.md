@@ -83,3 +83,20 @@ resource-link step runs through Gradle; the rest is manual.
 - Build note: use build-tools **35.0.0** d8 with `--lib android.jar`
   (34.0.0 d8 NPEs on appcompat-resources); set TMPDIR under manual-build
   if /tmp is full.
+
+## v1.2 (2026-12-15) — no visible side scrollbar
+- versionCode 3 / versionName 1.2, `OfficeManagement-v12.apk`, size 6,346,547,
+  MD5 `82569bbfd149069ad3efbf6c9eb6a5cd`, same keystore/cert.
+- MainActivity disables WebView vertical/horizontal scrollbars (CSS alone
+  cannot hide Android WebView overlay scrollbar user saw on Parade State).
+- Verified: badging v3/1.2, cert SHA-256 matches, resources.arsc Stored,
+  dex class-def diff vs v1.1 = 5082/5082, 0 missing/extra; live APK MD5 matched.
+- Compile classpath needs android.jar + cap.jar prepended to compile-classpath.txt.
+
+## v1.5 (2026-12-17) — version bump per update rule
+- versionCode 4 / versionName 1.5, `OfficeManagement-v15.apk`, size 6,346,547,
+  MD5 `e9f04ff6b826d508f8b472a6a8fb109d`, same keystore/cert.
+- No native code change; web content loads live site (web was 1.4, this
+  release is 1.5 per +0.1-per-update rule).
+- Verified: badging v4/1.5, cert SHA-256 matches, resources.arsc Stored,
+  dex class-def diff vs v1.2 = 5082/5082, 0 missing/extra.
