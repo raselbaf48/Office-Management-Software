@@ -100,3 +100,11 @@ resource-link step runs through Gradle; the rest is manual.
   release is 1.5 per +0.1-per-update rule).
 - Verified: badging v4/1.5, cert SHA-256 matches, resources.arsc Stored,
   dex class-def diff vs v1.2 = 5082/5082, 0 missing/extra.
+
+## v1.6 (2026-12-17) — version bump per update rule
+- versionCode 5 / versionName 1.6, `OfficeManagement-v16.apk`, size 6,346,547,
+  MD5 `2e3ad6b4a7d7a0e116a897ca39a2cb96`, same keystore/cert.
+- No native code change; web content loads live site (web 1.6, allocated =
+  target fix; this release keeps Android version in step per +0.1 rule).
+- Verified: badging v5/1.6, cert SHA-256 matches, resources.arsc Stored,
+  dex class-def diff vs v1.5 = 5082/5082, 0 missing/extra.
