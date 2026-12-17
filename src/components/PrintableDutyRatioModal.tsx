@@ -333,13 +333,16 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
       // "Eff Manpower & Duty Ratio - 155 UASU (Dt: 17 Dec 26)" — short
       // office name (trailing "BAF" dropped), sheet date after "Dt:".
       const shortOfficeName = officeName.replace(/\s+BAF$/i, '').trim() || officeName;
+      // Specific flight/trade selected: its name replaces the office name,
+      // e.g. "Duty Ratio - Mechanics (Dt: 17 Dec 26)".
+      const namePart = isGroupFiltered ? currentGroupFilter : shortOfficeName;
       const prefix =
         activePreset === 'MANPOWER'
           ? 'Eff Manpower for Duty Ratio'
           : activePreset === 'ALL'
             ? 'Eff Manpower & Duty Ratio'
             : 'Duty Ratio';
-      return `${prefix} - ${shortOfficeName} (Dt: ${displayDt})`;
+      return `${prefix} - ${namePart} (Dt: ${displayDt})`;
     }
     return `Duty Ratio - ${officeName} (Dt - ${displayDt})`;
   };
