@@ -650,22 +650,27 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
   };
 
   const getCompactDutyTitle = (table: DutyRatioTable): string => {
-    const t = (table.title || '').toUpperCase();
+    // One uniform format for every duty: short Title-Case name, acronyms kept as-is
+    const raw = (table.shortName && !table.shortName.toUpperCase().startsWith('CUST_'))
+      ? table.shortName
+      : (table.title || '');
+    const t = raw.toUpperCase().trim();
     if (t.includes('SECURITY')) return 'Base Sec';
     if (t.includes('BASE TASKFORCE') || t.includes('BASE TF')) return 'Base TF';
     if (t.includes('NAJIRPARA') || t.includes('NAZIRPARA')) return 'Najirpara';
-    if (t.includes('IDAC') && t.includes('MORNING')) return 'IDAC (M)';
-    if (t.includes('IDAC') && t.includes('AFTERNOON')) return 'IDAC (A)';
-    if (t.includes('IDAC') && t.includes('NIGHT')) return 'IDAC (N)';
+    if (t.includes('IDAC') && (t.includes('MORNING') || t.includes('(M)'))) return 'IDAC (M)';
+    if (t.includes('IDAC') && (t.includes('AFTERNOON') || t.includes('(A)'))) return 'IDAC (A)';
+    if (t.includes('IDAC') && (t.includes('NIGHT') || t.includes('(N)'))) return 'IDAC (N)';
     if (t.includes('AIRFIELD') || t.includes('AIRPORT')) return 'Airfield';
     if (t.includes('RECEPTION') || t.includes('RECEIPTION')) return 'Reception';
     if (t.includes('HALISHAHAR')) return 'Halishahar';
-    if (table.shortName && !table.shortName.toUpperCase().startsWith('CUST_')) return table.shortName;
-    const cleanTitle = (table.title || '').trim().replace(/\s+DUTY$/i, '');
-    if (cleanTitle && !cleanTitle.toUpperCase().startsWith('CUST_')) {
-      return cleanTitle.length > 12 ? cleanTitle.slice(0, 12) : cleanTitle;
-    }
-    return 'Custom Duty';
+    if (t.includes('ESCORT') || t === 'ESCT' || t === 'ESC') return 'Escort';
+    const clean = raw.trim().replace(/\s+duty$/i, '');
+    if (!clean || clean.toUpperCase().startsWith('CUST_')) return 'Custom';
+    return clean
+      .split(/\s+/)
+      .map((w) => (w.length <= 3 && w === w.toUpperCase() ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()))
+      .join(' ');
   };
 
   // Color schemes for each table matching official sheet colors

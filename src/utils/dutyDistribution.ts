@@ -2634,6 +2634,81 @@ export function autoAllocateDutyMatrix(
     if (!anyPassImproved) break;
   }
 
+  // Step 8: Cross-duty gap repair — a flight whose total duty allows gaps must not
+  // get different duties on consecutive days with no gap day in between.
+  {
+    const activeTables = newMatrix.filter((tb) => !tb.isDisabled);
+    const loadOf = (fl: FlightName, d: number) =>
+      activeTables.reduce((s, tb) => s + (tb.data[fl]?.[d] || 0), 0);
+    const tablesOn = (fl: FlightName, d: number) =>
+      activeTables.filter((tb) => (tb.data[fl]?.[d] || 0) > 0).map((tb) => tb.id);
+    const violationPairs = (fl: FlightName): number[] => {
+      const out: number[] = [];
+      for (let d = 0; d + 1 < numDays; d++) {
+        if (loadOf(fl, d) === 0 || loadOf(fl, d + 1) === 0) continue;
+        const a = tablesOn(fl, d);
+        const b = tablesOn(fl, d + 1);
+        const sameSingleDuty = a.length === 1 && b.length === 1 && a[0] === b[0];
+        if (!sameSingleDuty) out.push(d);
+      }
+      return out;
+    };
+    const totalOf = (fl: FlightName) => {
+      let s = 0;
+      for (let d = 0; d < numDays; d++) s += loadOf(fl, d);
+      return s;
+    };
+
+    for (let iter = 0; iter < 300; iter++) {
+      let improved = false;
+      for (const fl of flights) {
+        if (totalOf(fl) > Math.ceil(numDays / 2)) continue; // gap not feasible
+        const pairs = violationPairs(fl);
+        if (pairs.length === 0) continue;
+        const beforeCount = pairs.length;
+        let fixed = false;
+        for (const d of pairs) {
+          if (fixed) break;
+          // Try moving fl's duty on day d+1 (then day d) to a gap-safe day via same-table swap
+          for (const moveDay of [d + 1, d]) {
+            if (fixed) break;
+            for (const tb of activeTables) {
+              if (fixed) break;
+              if ((tb.data[fl]?.[moveDay] || 0) === 0) continue;
+              // Do not break a package block of this same duty
+              if (isPackage && ((moveDay > 0 && (tb.data[fl]?.[moveDay - 1] || 0) > 0) || (moveDay + 1 < numDays && (tb.data[fl]?.[moveDay + 1] || 0) > 0))) continue;
+              for (let d2 = 0; d2 < numDays && !fixed; d2++) {
+                if (d2 === moveDay || (tb.data[fl]?.[d2] || 0) > 0) continue;
+                if (loadOf(fl, d2) > 0) continue;
+                if (d2 > 0 && loadOf(fl, d2 - 1) > 0 && d2 - 1 !== moveDay) continue;
+                if (d2 + 1 < numDays && loadOf(fl, d2 + 1) > 0 && d2 + 1 !== moveDay) continue;
+                for (const g of flights) {
+                  if (g === fl) continue;
+                  if ((tb.data[g]?.[d2] || 0) === 0 || (tb.data[g]?.[moveDay] || 0) > 0) continue;
+                  const gBefore = totalOf(g) <= Math.ceil(numDays / 2) ? violationPairs(g).length : 0;
+                  tb.data[fl][moveDay] -= 1; tb.data[fl][d2] += 1;
+                  tb.data[g][d2] -= 1; tb.data[g][moveDay] += 1;
+                  const flAfter = violationPairs(fl).length;
+                  const gAfter = totalOf(g) <= Math.ceil(numDays / 2) ? violationPairs(g).length : 0;
+                  if (flAfter < beforeCount && gAfter <= gBefore) {
+                    dailyFlightLoad[fl][moveDay] -= 1; dailyFlightLoad[fl][d2] += 1;
+                    dailyFlightLoad[g][d2] -= 1; dailyFlightLoad[g][moveDay] += 1;
+                    fixed = true;
+                    improved = true;
+                    break;
+                  }
+                  tb.data[fl][moveDay] += 1; tb.data[fl][d2] -= 1;
+                  tb.data[g][d2] += 1; tb.data[g][moveDay] -= 1;
+                }
+              }
+            }
+          }
+        }
+      }
+      if (!improved) break;
+    }
+  }
+
   // Map virtual indices back onto 31-day matrix data (preserving days outside active week in Weekly mode)
   if (isWeekly) {
     return newMatrix.map((workTable, idx) => {
