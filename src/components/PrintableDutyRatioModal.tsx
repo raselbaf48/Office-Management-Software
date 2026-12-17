@@ -327,12 +327,18 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
   const getPdfTitle = () => {
     const displayDt = formatDisplayDate(targetDate);
     const officeName = getActiveOfficeIdentity().officeName;
-    if (activePreset === 'DUTY_RATIO' || activePreset === 'MANPOWER') {
+    if (activePreset === 'DUTY_RATIO' || activePreset === 'MANPOWER' || activePreset === 'ALL') {
       // e.g. "Duty Ratio - 155 UASU (Dt: 17 Dec 26)" /
-      // "Eff Manpower for Duty Ratio - 155 UASU (Dt: 17 Dec 26)" — short
+      // "Eff Manpower for Duty Ratio - 155 UASU (Dt: 17 Dec 26)" /
+      // "Eff Manpower & Duty Ratio - 155 UASU (Dt: 17 Dec 26)" — short
       // office name (trailing "BAF" dropped), sheet date after "Dt:".
       const shortOfficeName = officeName.replace(/\s+BAF$/i, '').trim() || officeName;
-      const prefix = activePreset === 'MANPOWER' ? 'Eff Manpower for Duty Ratio' : 'Duty Ratio';
+      const prefix =
+        activePreset === 'MANPOWER'
+          ? 'Eff Manpower for Duty Ratio'
+          : activePreset === 'ALL'
+            ? 'Eff Manpower & Duty Ratio'
+            : 'Duty Ratio';
       return `${prefix} - ${shortOfficeName} (Dt: ${displayDt})`;
     }
     return `Duty Ratio - ${officeName} (Dt - ${displayDt})`;
