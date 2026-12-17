@@ -269,6 +269,7 @@ export interface AutoAllocateOptions {
   weekRangeKey?: string;
   weeklyTargetsByTable?: Record<string, Partial<Record<FlightName, number>>>;
   flightKeys?: FlightName[];
+  offDayIndices?: number[]; // positions in the allocation period that are weekly/govt off days
 }
 
 export function autoAllocateDutyMatrix(
@@ -284,6 +285,8 @@ export function autoAllocateDutyMatrix(
     ? options!.dayIndices!
     : Array.from({ length: 31 }, (_, i) => i);
   const numDays = Math.max(1, activeDayIndices.length);
+  const offDayPosSet = new Set<number>((options?.offDayIndices || []).filter((i) => i >= 0 && i < numDays));
+  const lastDayPos = activeDayIndices.indexOf(30); // 31st of the month, if in period
 
   const flights: FlightName[] = (options?.flightKeys && options.flightKeys.length > 0)
     ? options.flightKeys
@@ -794,6 +797,14 @@ export function autoAllocateDutyMatrix(
           const maxAllowedToday = Math.max(1, Math.ceil(target / numDays));
           const canFit23 = target >= 2 && 3 * (gaps + 1) >= target;
           const maxPkgBlock = pkgSize > 0 ? Math.max(pkgSize, Math.ceil(target / Math.max(1, gaps + 1))) : canFit23 ? 3 : Math.max(3, Math.ceil(target / Math.max(1, gaps + 1)));
+          const otherPrevDay = d > 0 && (dailyFlightLoad[fl][d - 1] - (table.data[fl][d - 1] || 0)) > 0;
+          const otherNextDay = d + 1 < numDays && dailyFlightLoad[fl][d + 1] > 0;
+          const crossAdj = onStreak === 0 && (otherPrevDay || otherNextDay) ? 1 : 0;
+          const offDayCount = offDayPosSet.size > 0
+            ? Array.from(offDayPosSet).reduce((s, pos) => s + (dailyFlightLoad[fl][pos] || 0), 0)
+            : 0;
+          const grandTotal = flights.reduce((s, f) => s + (flightPeriodTotals[f] || 0), 0);
+          const lastDayShare = grandTotal > 0 ? (flightPeriodTotals[fl] || 0) / grandTotal : 0;
           const lim = flightDailyLimits[fl];
           const hLim = flightHeavyDailyLimits[fl];
           const load = dailyFlightLoad[fl][d];
@@ -817,6 +828,10 @@ export function autoAllocateDutyMatrix(
             maxOffStreak,
             canFit23,
             maxPkgBlock,
+            crossAdj,
+            offDayCount,
+            lastDayShare,
+            lastDayCount: lastDayPos >= 0 ? (dailyFlightLoad[fl][lastDayPos] || 0) : 0,
             load,
             hasCapToday,
             hasCapTomorrow,
@@ -996,6 +1011,23 @@ export function autoAllocateDutyMatrix(
           if (aMust !== bMust) return bMust - aMust;
 
           if (a.today !== b.today) return a.today - b.today;
+
+          // Cross-duty gap: starting a duty right after/before another duty (no gap day) is last choice
+          if (a.crossAdj !== b.crossAdj) return a.crossAdj - b.crossAdj;
+
+          // Off-day duties: equal ratio across all flights
+          if (offDayPosSet.has(d) && a.onStreak === 0 && b.onStreak === 0) {
+            const aOffRatio = a.offDayCount / Math.max(1, flightPeriodTotals[a.fl] || 0);
+            const bOffRatio = b.offDayCount / Math.max(1, flightPeriodTotals[b.fl] || 0);
+            if (Math.abs(aOffRatio - bOffRatio) > 0.001) return aOffRatio - bOffRatio;
+          }
+
+          // 31st: flights with more total duty get proportionally more, never all of it
+          if (d === lastDayPos && a.onStreak === 0 && b.onStreak === 0) {
+            const aDeficit = a.lastDayShare * 10 - a.lastDayCount;
+            const bDeficit = b.lastDayShare * 10 - b.lastDayCount;
+            if (Math.abs(aDeficit - bDeficit) > 0.01) return bDeficit - aDeficit;
+          }
 
           if (isPackage) {
             const aTier = getPkgTier(a);

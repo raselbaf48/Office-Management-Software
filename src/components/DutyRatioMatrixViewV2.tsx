@@ -512,6 +512,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
       weekRangeKey: weekRangeKey || undefined,
       weeklyTargetsByTable: ratioPeriodMode === 'WEEKLY' ? weeklyTargetsByTable : undefined,
       flightKeys: flights,
+      offDayIndices: activeColumns.map((c, i) => (c.isOffDay ? i : -1)).filter((i) => i >= 0),
     });
     handleRatioCalculated(allocatedMatrix);
     const periodPrefix = ratioPeriodMode === 'WEEKLY'
@@ -546,6 +547,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
       weekRangeKey: weekRangeKey || undefined,
       weeklyTargetsByTable: ratioPeriodMode === 'WEEKLY' ? weeklyTargetsByTable : undefined,
       flightKeys: flights,
+      offDayIndices: activeColumns.map((c, i) => (c.isOffDay ? i : -1)).filter((i) => i >= 0),
     });
     const allocatedTable = allocatedMatrix.find((tb) => tb.id === tableId);
     if (!allocatedTable) return;
