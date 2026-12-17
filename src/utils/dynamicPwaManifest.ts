@@ -303,6 +303,7 @@ function postOfficeIdentityToServiceWorker(payload: {
   manifestJson: Record<string, any>;
   icon192DataUrl?: string;
   icon512DataUrl?: string;
+  maskable192DataUrl?: string;
   maskable512DataUrl?: string;
   is155Office: boolean;
 }) {
@@ -395,6 +396,7 @@ export async function syncDynamicOfficePwaManifest(
       document.head.appendChild(appleTitleMeta);
     }
     appleTitleMeta.content = appName;
+    document.title = appName;
 
     let appNameMeta = document.head.querySelector<HTMLMetaElement>(
       'meta[name="application-name"]'
@@ -506,13 +508,16 @@ export async function syncDynamicOfficePwaManifest(
       manifestJson: manifestPayload,
       icon192DataUrl: sizedCustomIcons?.icon192,
       icon512DataUrl: sizedCustomIcons?.icon512,
+      maskable192DataUrl: sizedCustomIcons?.maskable192,
       maskable512DataUrl: sizedCustomIcons?.maskable512,
       is155Office,
     });
 
-    // 4. Upload PNG icons to server BEFORE updating <link rel="manifest"> so server /api/pwa-manifest serves the exact new logo immediately
+    // 4. Best-effort icon upload for the local dev server only; on static
+    // hosting the service worker + Pages Function serve identity, so never
+    // block the manifest-link update on this request.
     try {
-      await fetch('/api/pwa-icon-upload', {
+      void fetch('/api/pwa-icon-upload', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -531,6 +536,7 @@ export async function syncDynamicOfficePwaManifest(
     // 5. Update <link rel="manifest"> in document.head with fresh iconHash so browser picks up the new PWA logo in realtime
     const params = new URLSearchParams();
     params.set('name', appName);
+    params.set('short_name', shortName);
     if (!rawLogo.startsWith('data:')) {
       params.set('logo', rawLogo);
     }

@@ -18,12 +18,13 @@
     <link id="pwa-icon-192" rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192-trans.png?v=26" />
     <link id="pwa-icon-512" rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512-trans.png?v=26" />
     <link id="pwa-apple-icon" rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=26" />
+    <meta name="apple-mobile-web-app-title" content="Office Management" />
     <link id="pwa-manifest-link" rel="manifest" href="/api/pwa-manifest?v=28" />
     <script>
       (function () {
         try {
           if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('/sw.js?v=30', { updateViaCache: 'none' }).catch(function () {});
+            navigator.serviceWorker.register('/sw.js?v=31', { updateViaCache: 'none' }).catch(function () {});
           }
           var hasSession = false;
           try {
@@ -31,7 +32,9 @@
           } catch (e) {}
 
           var officeName = 'Office Management';
-          var officeLogo = hasSession ? '/155-uasu-baf-logo.png?v=26' : '/office-management-logo.png?v=26';
+          var officeLogo = '/office-management-logo.png?v=26';
+          var officeCode = '';
+          var officeSlogan = '';
           var iconHash = '';
           var rawCfg = localStorage.getItem('custom_office_config') || localStorage.getItem('baf_custom_office_config');
           if (rawCfg) {
@@ -39,9 +42,10 @@
             if (cfg && cfg.officeName && cfg.officeName !== 'Office Management') {
               officeName = String(cfg.officeName).trim();
             }
-            if (hasSession && cfg && cfg.officeLogo) {
+            if (cfg && cfg.officeLogo) {
               officeLogo = String(cfg.officeLogo).trim();
             }
+            if (cfg && cfg.officeCode) officeCode = String(cfg.officeCode).trim();
           }
           var rawMeta = localStorage.getItem('baf_pwa_active_office_meta');
           if (rawMeta) {
@@ -49,9 +53,11 @@
             if (meta && meta.officeName && meta.officeName !== 'Office Management' && meta.officeName !== 'Office Management Application') {
               officeName = String(meta.officeName).trim();
             }
-            if (hasSession && meta && (meta.icon192Url || meta.rawLogo)) {
-              officeLogo = String(meta.icon192Url || meta.rawLogo).trim();
+            if (meta && (meta.rawLogo || meta.icon192Url)) {
+              officeLogo = String(meta.rawLogo || meta.icon192Url).trim();
             }
+            if (meta && meta.officeCode) officeCode = String(meta.officeCode).trim();
+            if (meta && meta.officeSlogan) officeSlogan = String(meta.officeSlogan).trim();
             if (meta && meta.iconHash) {
               iconHash = String(meta.iconHash).trim();
             }
@@ -62,7 +68,14 @@
             var q = 'name=' + encodeURIComponent(officeName) + '&short_name=' + encodeURIComponent(shortName) + '&v=28';
             if (iconHash) q += '&iconHash=' + encodeURIComponent(iconHash);
             if (officeLogo && officeLogo.indexOf('data:') !== 0) q += '&logo=' + encodeURIComponent(officeLogo);
+            if (officeCode) q += '&code=' + encodeURIComponent(officeCode);
+            if (officeSlogan) q += '&slogan=' + encodeURIComponent(officeSlogan);
             manifestEl.setAttribute('href', '/api/pwa-manifest?' + q);
+          }
+          if (officeName !== 'Office Management') {
+            document.title = officeName;
+            var appleMeta = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+            if (appleMeta) appleMeta.setAttribute('content', officeName);
           }
           var el32 = document.getElementById('pwa-icon-32');
           var el48 = document.getElementById('pwa-icon-48');

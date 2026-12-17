@@ -385,10 +385,6 @@ export const UserLoginGate: React.FC<UserLoginGateProps> = ({
     return '/office-management-logo.png?v=26';
   }, [cleanTypedBd, isMasterUserTyped, selectedMasterOffice, matchedUserOffice, matchedPendingRequest]);
 
-  // While on Login Portal (unauthenticated), keep Browser Address Bar synced to Default Office Management Application
-  useEffect(() => {
-    syncBrowserTabIdentity('', '/office-management-logo.png?v=26', '');
-  }, []);
 
   const displayedOfficeSubtitle = useMemo(() => {
     if (!cleanTypedBd) return '';
@@ -417,8 +413,10 @@ export const UserLoginGate: React.FC<UserLoginGateProps> = ({
     return '';
   }, [cleanTypedBd, isMasterUserTyped, selectedMasterOffice, matchedUserOffice, matchedPendingRequest]);
 
-  // Keep PWA Manifest & Icons synced with the currently matched/displayed office on the Login Portal
+  // Keep PWA Manifest & Icons synced with the currently matched/displayed office on the Login Portal,
+  // so installing from here uses that office's name + logo.
   useEffect(() => {
+    syncBrowserTabIdentity(displayedOfficeName, displayedOfficeLogo, '');
     const matchedCode = isMasterUserTyped
       ? selectedMasterOffice?.officeCode
       : matchedUserOffice?.officeCode || matchedPendingRequest?.officeCode;

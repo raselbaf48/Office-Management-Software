@@ -268,7 +268,16 @@ export function syncBrowserTabIdentity(
     const identity = getActiveOfficeIdentity();
 
     if (!hasActiveSession) {
-      document.title = DEFAULT_APP_TITLE;
+      // Login portal: once an office is matched/selected, tab title +
+      // favicon follow that office so a PWA installed from here carries
+      // its name/logo. Before any office is known, stay generic.
+      const passedName = String(officeName || '').trim();
+      const genericPassed =
+        !passedName ||
+        passedName === 'Office Management' ||
+        passedName === 'Office Management Application' ||
+        passedName === 'Office Management System';
+      document.title = genericPassed ? DEFAULT_APP_TITLE : passedName;
       const loginLogo = String(officeLogo || '').trim() || DEFAULT_APP_LOGO;
       applyBrowserFaviconToHead(loginLogo, loginLogo, loginLogo);
       void generateSizedPwaIcons(loginLogo).then((sized) => {

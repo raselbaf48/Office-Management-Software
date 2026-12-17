@@ -10,6 +10,22 @@ const INSTALLED_STORAGE_KEY = 'baf_pwa_installed_on_device_v1';
 
 // Module-level reference so components mounting later still receive the captured prompt event
 let globalDeferredPrompt: BeforeInstallPromptEvent | null = null;
+// Manifest href the captured prompt was created with. Chrome bakes the
+// app name/icon into the prompt at capture time; if the office (and thus
+// manifest) changed since, installing would use the old identity.
+let globalPromptManifestHref = '';
+
+export function currentManifestHref(): string {
+  try {
+    return document.head.querySelector<HTMLLinkElement>('link[rel="manifest"]')?.href || '';
+  } catch {
+    return '';
+  }
+}
+
+export function promptManifestHref(): string {
+  return globalPromptManifestHref;
+}
 const promptSubscribers = new Set<(event: BeforeInstallPromptEvent | null) => void>();
 const installedSubscribers = new Set<(installed: boolean) => void>();
 
@@ -73,6 +89,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('beforeinstallprompt', (e: Event) => {
     e.preventDefault();
     globalDeferredPrompt = e as BeforeInstallPromptEvent;
+    globalPromptManifestHref = currentManifestHref();
     // Browser only fires beforeinstallprompt when the PWA is NOT currently installed
     setPersistedInstalledFlag(false);
     notifyInstalledSubscribers(false);

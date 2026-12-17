@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Download, Share, PlusSquare, X, Smartphone } from 'lucide-react';
-import { usePWAInstall } from '../hooks/usePWAInstall';
+import { usePWAInstall, currentManifestHref, promptManifestHref } from '../hooks/usePWAInstall';
+import { syncDynamicOfficePwaManifest } from '../utils/dynamicPwaManifest';
 
 interface PWAInstallButtonProps {
   officeName?: string;
@@ -33,6 +34,33 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     if (isInstallable) {
       setInstalling(true);
       try {
+        // Install must carry the office shown right now: sync manifest
+        // identity first. If the captured prompt predates this office
+        // (manifest changed since), Chrome would install the old
+        // name/icon — reload once so the prompt is recaptured with the
+        // current office, then the user taps Install again.
+        if (officeName && officeName !== 'Office Management') {
+          await syncDynamicOfficePwaManifest({
+            officeName,
+            officeLogo: officeLogo || '',
+          });
+          const nowHref = currentManifestHref();
+          const capturedHref = promptManifestHref();
+          const guardKey = 'baf_pwa_install_reload_for';
+          if (capturedHref && nowHref && capturedHref !== nowHref) {
+            let already = '';
+            try {
+              already = window.sessionStorage.getItem(guardKey) || '';
+            } catch {}
+            if (already !== nowHref) {
+              try {
+                window.sessionStorage.setItem(guardKey, nowHref);
+              } catch {}
+              window.location.reload();
+              return;
+            }
+          }
+        }
         await install();
       } finally {
         setInstalling(false);
