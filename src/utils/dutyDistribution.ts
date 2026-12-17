@@ -2904,7 +2904,9 @@ export function autoAllocateDutyMatrix(
           for (const f1 of flights) for (const f2 of flights) for (const f3 of flights) {
             if (f1 === f2 || f2 === f3 || f1 === f3) continue;
             const baseCost = loadCost(f1) + loadCost(f2) + loadCost(f3) + blockPen(tb, f1) + blockPen(tb, f2) + blockPen(tb, f3);
-            if (blockPen(tb, f1) === 0) continue;
+            const lim1 = flightDailyLimits[f1];
+          const outBand = lim1 && dailyFlightLoad[f1].some((v) => v > lim1.max || v < lim1.min);
+          if (blockPen(tb, f1) === 0 && !outBand) continue;
             for (let d1 = 0; d1 < numDays; d1++) {
               if ((tb.data[f1]?.[d1] || 0) === 0) continue;
               const inRun = (d1 > 0 && (tb.data[f1]?.[d1 - 1] || 0) > 0) || (d1 + 1 < numDays && (tb.data[f1]?.[d1 + 1] || 0) > 0);
@@ -2985,6 +2987,19 @@ export function autoAllocateDutyMatrix(
         if (lim && dailyFlightLoad[fl][d] > lim.max) c += (dailyFlightLoad[fl][d] - lim.max) * 1000;
         if (lim && dailyFlightLoad[fl][d] < lim.min) c += (lim.min - dailyFlightLoad[fl][d]) * 1000;
       }
+      // Heavy days (load above floor average) should carry low-difficulty
+      // (high Ser No) duties: penalize hard duties on heavy days.
+      {
+        const floorAvg = Math.floor((flightPeriodTotals[fl] || 0) / numDays);
+        const maxSer = Math.max(1, ...tables.map((tb) => tb.serNo || 1));
+        for (const tb of tables) {
+          const hardness = maxSer - (tb.serNo || maxSer) + 1;
+          for (let d = 0; d < numDays; d++) {
+            const excess = dailyFlightLoad[fl][d] - floorAvg;
+            if (excess > 0 && (tb.data[fl]?.[d] || 0) > 0) c += excess * hardness * 6;
+          }
+        }
+      }
       if ((flightPeriodTotals[fl] || 0) <= Math.ceil(numDays / 2)) {
         for (let d = 0; d + 1 < numDays; d++) if (dailyFlightLoad[fl][d] > 0 && dailyFlightLoad[fl][d + 1] > 0) c += 3;
       }
@@ -3044,10 +3059,14 @@ export function autoAllocateDutyMatrix(
       let improved = false;
       for (const tb of tables) {
         for (const f1 of flights) {
-          if (blockPen(tb, f1) === 0) continue;
+          const lim1 = flightDailyLimits[f1];
+          const outBand = lim1 && dailyFlightLoad[f1].some((v) => v > lim1.max || v < lim1.min);
+          if (blockPen(tb, f1) === 0 && !outBand) continue;
           for (let d1 = 0; d1 < numDays; d1++) {
             if ((tb.data[f1]?.[d1] || 0) === 0) continue;
-            if (!((d1 > 0 && (tb.data[f1]?.[d1 - 1] || 0) > 0) || (d1 + 1 < numDays && (tb.data[f1]?.[d1 + 1] || 0) > 0))) continue;
+            const inRun = (d1 > 0 && (tb.data[f1]?.[d1 - 1] || 0) > 0) || (d1 + 1 < numDays && (tb.data[f1]?.[d1 + 1] || 0) > 0);
+            const overDay = lim1 && dailyFlightLoad[f1][d1] > lim1.max;
+            if (!inRun && !overDay) continue;
             for (const f2 of flights) {
               if (f2 === f1) continue;
               for (let d2 = 0; d2 < numDays; d2++) {
