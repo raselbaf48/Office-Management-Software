@@ -2985,7 +2985,12 @@ export function autoAllocateDutyMatrix(
     };
     const loadCost = (fl: FlightName) => {
       let c = 0;
-      for (let d = 0; d < numDays; d++) c += Math.pow(dailyFlightLoad[fl][d] - idealOf(fl), 2) * 4;
+      const lim = flightDailyLimits[fl];
+      for (let d = 0; d < numDays; d++) {
+        c += Math.pow(dailyFlightLoad[fl][d] - idealOf(fl), 2) * 4;
+        if (lim && dailyFlightLoad[fl][d] > lim.max) c += (dailyFlightLoad[fl][d] - lim.max) * 100;
+        if (lim && dailyFlightLoad[fl][d] < lim.min) c += (lim.min - dailyFlightLoad[fl][d]) * 100;
+      }
       if ((flightPeriodTotals[fl] || 0) <= Math.ceil(numDays / 2)) {
         for (let d = 0; d + 1 < numDays; d++) if (dailyFlightLoad[fl][d] > 0 && dailyFlightLoad[fl][d + 1] > 0) c += 3;
       }
@@ -3004,7 +3009,7 @@ export function autoAllocateDutyMatrix(
     let seed = 1234567;
     const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
     const totalPen = () => tables.reduce((s, tb) => s + flights.reduce((a, fl) => a + blockPen(tb, fl), 0), 0);
-    for (let iter = 0; iter < 120000 && totalPen() > 0; iter++) {
+    for (let iter = 0; iter < 300000; iter++) {
       const bad: { tb: WorkTable; fl: FlightName }[] = [];
       tables.forEach((tb) => flights.forEach((fl) => { if (blockPen(tb, fl) > 0) bad.push({ tb, fl }); }));
       if (bad.length === 0) break;
@@ -3028,7 +3033,7 @@ export function autoAllocateDutyMatrix(
       dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1;
       dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d1] += 1;
       const after = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
-      const temp = 2 * (1 - iter / 120000) + 0.02;
+      const temp = 2 * (1 - iter / 300000) + 0.02;
       if (iter % 2000 === 0) { const c = totalCost(); if (c < bestCost) { bestCost = c; bestSnap = snapshot(); } }
       if (after > before && rnd() > Math.exp(-(after - before) / temp)) {
         tb.data[f1][d1] += 1; tb.data[f1][d2] -= 1;
