@@ -16,13 +16,12 @@ import { isNativeAppShell, isWailsShell } from '../utils/nativeBridge';
  * /.well-known/assetlinks.json) and this PWA itself (platform 'webapp'),
  * so Chrome on desktop/Android reports whichever is installed.
  *
- * Inside the installed PWA (standalone) the webapp detection is ignored:
- * the PWA being installed is exactly where the user stands, and the
- * button there is for installing the native Android/PC app. Only the
- * native Android app detection hides it there. The Windows Setup.exe
- * app cannot be detected from the web (installed or uninstalled), so on
- * desktop the button stays visible in the PWA/browser and the Downloads
- * page always offers the installer as a fallback.
+ * Inside the installed PWA the Install option auto-hides always (user
+ * rule 2026-12-17 night): once the app is installed, the PWA login
+ * portal shows no Install option. Native Android/PC reinstall remains
+ * available from the Downloads page card inside the app. The Windows
+ * Setup.exe app cannot be detected from the web, so in a desktop
+ * browser tab the button stays visible unless the PWA is detected.
  *
  * No app version text on the login portal (user rule).
  */
@@ -41,6 +40,7 @@ function isStandalonePwa(): boolean {
   try {
     return (
       window.matchMedia?.('(display-mode: standalone)').matches === true ||
+      window.matchMedia?.('(display-mode: window-controls-overlay)').matches === true ||
       (navigator as unknown as Record<string, unknown>).standalone === true
     );
   } catch {
@@ -113,10 +113,10 @@ export const AppDownloadBlock: React.FC = () => {
     !isNativeAppShell() &&
     !isWailsShell() &&
     !nativeAppInstalled &&
-    // In a browser tab, an installed PWA hides the button; uninstalling
-    // the PWA makes it visible again. Inside the PWA itself the button
-    // is for the native app, so webapp detection does not hide it there.
-    !(pwaInstalled && !isStandalonePwa());
+    // Inside the installed PWA: always hidden. In a browser tab, an
+    // installed PWA/native app hides it; uninstalling makes it visible.
+    !isStandalonePwa() &&
+    !pwaInstalled;
 
   const buttonClass =
     'w-full py-2.5 px-4 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-black tracking-wider uppercase transition-all flex items-center justify-center gap-2 cursor-pointer';
