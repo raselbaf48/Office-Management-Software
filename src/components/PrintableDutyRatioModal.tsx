@@ -614,9 +614,8 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                 Landscape
               </button>
             </div>
-          </div>
 
-          {/* Export Dropdown Button (Pdf / Excel Direct Download) */}
+          {/* Export Dropdown Button (Pdf / Excel Direct Download) — beside Landscape */}
           <div className="relative" ref={exportDropdownRef}>
             <button
               type="button"
@@ -630,7 +629,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
             </button>
 
             {showExportMenu && (
-              <div className="absolute right-0 mt-2 w-44 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl z-50 overflow-hidden py-1">
+              <div className="absolute left-0 mt-2 w-44 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl z-50 overflow-hidden py-1">
                 <button
                   type="button"
                   onClick={handleExportPdf}
@@ -649,6 +648,7 @@ export const PrintableDutyRatioModal: React.FC<PrintableDutyRatioModalProps> = (
                 </button>
               </div>
             )}
+          </div>
           </div>
         </div>
 

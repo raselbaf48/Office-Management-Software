@@ -1497,38 +1497,40 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
                   {allocMenuOpen && (
                     <>
                       <div className="fixed inset-0 z-10" onClick={() => { setAllocMenuOpen(false); setAllocAutoOpen(false); }} />
-                      <div className="absolute left-1/2 -translate-x-1/2 top-full mt-2 z-20 w-60 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5">
-                        <button
-                          type="button"
-                          onClick={handleSelectManualAllocation}
-                          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer ${allocationKind === 'MANUAL' ? 'bg-indigo-600 text-white' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
-                        >
-                          <span>Manual</span>
-                          {allocationKind === 'MANUAL' && <Check className="w-4 h-4" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAllocAutoOpen(!allocAutoOpen)}
-                          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer ${allocationKind === 'AUTO' ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
-                        >
-                          <span>Auto</span>
-                          <ChevronDown className={`w-4 h-4 transition-transform ${allocAutoOpen ? 'rotate-180' : ''}`} />
-                        </button>
+                      <div className="absolute left-1/2 -translate-x-1/2 top-full mt-2 z-20 w-80 max-w-[92vw] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5">
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleSelectManualAllocation}
+                            className={`flex-1 flex items-center justify-center gap-1 px-3 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer ${allocationKind === 'MANUAL' ? 'bg-indigo-600 text-white' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                          >
+                            <span>Manual</span>
+                            {allocationKind === 'MANUAL' && <Check className="w-4 h-4" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAllocAutoOpen(!allocAutoOpen)}
+                            className={`flex-1 flex items-center justify-center gap-1 px-3 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer ${allocationKind === 'AUTO' ? 'bg-indigo-600 text-white' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                          >
+                            <span>Auto</span>
+                            <ChevronDown className={`w-4 h-4 transition-transform ${allocAutoOpen ? 'rotate-180' : ''}`} />
+                          </button>
+                        </div>
                         {allocAutoOpen && (
-                          <div className="ml-3 mt-1 space-y-1 border-l-2 border-indigo-200 dark:border-indigo-800 pl-2">
+                          <div className="mt-1.5 grid grid-cols-3 gap-1.5">
                             {([
-                              { mode: 'SINGLE' as AllocationMode, label: 'Single', hint: 'Gap diye 1 din' },
-                              { mode: 'PACKAGE2' as AllocationMode, label: 'Double', hint: 'Tana 2 din package' },
-                              { mode: 'PACKAGE3' as AllocationMode, label: 'Triple', hint: 'Tana 3 din package' },
+                              { mode: 'SINGLE' as AllocationMode, label: 'Single', hint: 'Gap 1 din' },
+                              { mode: 'PACKAGE2' as AllocationMode, label: 'Double', hint: 'Tana 2 din' },
+                              { mode: 'PACKAGE3' as AllocationMode, label: 'Triple', hint: 'Tana 3 din' },
                             ]).map((opt) => (
                               <button
                                 key={opt.mode}
                                 type="button"
                                 onClick={() => handleSelectAutoAllocation(opt.mode)}
-                                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-bold transition-all cursor-pointer ${allocationKind === 'AUTO' && overallAllocMode === opt.mode ? 'bg-indigo-600 text-white' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                                className={`flex flex-col items-center justify-center px-2 py-2 rounded-xl text-sm font-bold transition-all cursor-pointer ${allocationKind === 'AUTO' && overallAllocMode === opt.mode ? 'bg-indigo-600 text-white' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
                               >
-                                <span>{opt.label} <span className="text-[11px] font-medium opacity-70">({opt.hint})</span></span>
-                                {allocationKind === 'AUTO' && overallAllocMode === opt.mode && <Check className="w-4 h-4" />}
+                                <span className="flex items-center gap-1">{opt.label}{allocationKind === 'AUTO' && overallAllocMode === opt.mode && <Check className="w-3.5 h-3.5" />}</span>
+                                <span className="text-[10px] font-medium opacity-70">{opt.hint}</span>
                               </button>
                             ))}
                           </div>
@@ -2728,6 +2730,7 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
         ratioPeriodMode={ratioPeriodMode}
         weeklyRangeLabel={`${formatShortDate(weeklyStartDate)} – ${formatShortDate(weeklyEndDate)}`}
         dutyTitle={matrix.find((tb) => tb.id === gearTableId)?.title}
+        selectedMode={gearTableId ? (dutyAllocOverrides[gearTableId] || overallAllocMode) : overallAllocMode}
         onReset={() => {
           const idx = matrix.findIndex((tb) => tb.id === gearTableId);
           setGearTableId(null);

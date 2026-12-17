@@ -84,7 +84,7 @@ export function measureDomLayoutGeometry(rootEl: HTMLElement): RawLayoutGeometry
     const tbodyEl = tbl.querySelector('tbody');
     const theadRect = theadEl ? theadEl.getBoundingClientRect() : null;
     const tbodyRect = tbodyEl ? tbodyEl.getBoundingClientRect() : null;
-    const rows = Array.from(tbl.querySelectorAll('tbody tr, tfoot tr')).map((row) => {
+    const rows = Array.from(tbl.querySelectorAll('thead tr, tbody tr, tfoot tr')).map((row) => {
       const rr = row.getBoundingClientRect();
       return {
         top: toLocalY(rr.top),
@@ -448,6 +448,21 @@ export function computePageSlices(
           ) {
             sliceEndPx = Math.max(sliceStartPx + Math.round(4 * scaleY), block.topPx - Math.round(4 * scaleY));
             nextSliceStartPx = Math.max(sliceEndPx, block.topPx - Math.round(1 * scaleY));
+            adjusted = true;
+            break;
+          }
+        }
+        if (adjusted) continue;
+        for (const tbl of tableInfos) {
+          const tblHeight = tbl.bottomPx - tbl.topPx;
+          if (
+            sliceEndPx > tbl.topPx + Math.round(4 * scaleY) &&
+            sliceEndPx < tbl.bottomPx - Math.round(2 * scaleY) &&
+            tbl.topPx > sliceStartPx + minBlockLeadPx &&
+            tblHeight <= maxPageContentPx - Math.round(4 * scaleY)
+          ) {
+            sliceEndPx = Math.max(sliceStartPx + Math.round(4 * scaleY), tbl.topPx - Math.round(4 * scaleY));
+            nextSliceStartPx = Math.max(sliceEndPx, tbl.topPx - Math.round(1 * scaleY));
             adjusted = true;
             break;
           }

@@ -9,6 +9,7 @@ interface AutoAllocateModalProps {
   ratioPeriodMode?: 'MONTHLY' | 'WEEKLY';
   weeklyRangeLabel?: string;
   dutyTitle?: string;
+  selectedMode?: AllocationMode;
   onReset?: () => void;
 }
 
@@ -19,6 +20,7 @@ export const AutoAllocateModal: React.FC<AutoAllocateModalProps> = ({
   ratioPeriodMode = 'MONTHLY',
   weeklyRangeLabel,
   dutyTitle,
+  selectedMode,
   onReset,
 }) => {
   const [confirmingMode, setConfirmingMode] = useState<AllocationMode | null>(null);
@@ -68,73 +70,27 @@ export const AutoAllocateModal: React.FC<AutoAllocateModalProps> = ({
             </button>
           </div>
 
-          {/* Body / Options */}
-          <div className="p-6 space-y-3">
-            {/* Option 1: Single */}
-            <button
-              type="button"
-              onClick={() => setConfirmingMode('SINGLE')}
-              className="w-full text-left p-4 rounded-xl border-2 border-slate-200 dark:border-slate-700 hover:border-indigo-500 dark:hover:border-indigo-500 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/30 transition-all group cursor-pointer relative overflow-hidden"
-            >
-              <div className="flex items-center space-x-3.5">
-                <div className="p-3 bg-blue-100 dark:bg-blue-900/50 text-blue-600 dark:text-blue-300 rounded-xl group-hover:scale-105 transition-transform shrink-0">
-                  <Calendar className="w-6 h-6" />
-                </div>
-                <div className="flex-1 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="font-black text-slate-900 dark:text-white text-base">01 x Single Duty</span>
-                    <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300">
-                      ১ দিন করে, Gap System
-                    </span>
-                  </div>
-                  <ArrowRight className="w-5 h-5 text-slate-400 group-hover:text-indigo-600 group-hover:translate-x-1 transition-all" />
-                </div>
-              </div>
-            </button>
-
-            {/* Option 2: Package */}
-            <button
-              type="button"
-              onClick={() => setConfirmingMode('PACKAGE2')}
-              className="w-full text-left p-4 rounded-xl border-2 border-slate-200 dark:border-slate-700 hover:border-purple-500 dark:hover:border-purple-500 hover:bg-purple-50/50 dark:hover:bg-purple-950/30 transition-all group cursor-pointer relative overflow-hidden"
-            >
-              <div className="flex items-center space-x-3.5">
-                <div className="p-3 bg-purple-100 dark:bg-purple-900/50 text-purple-600 dark:text-purple-300 rounded-xl group-hover:scale-105 transition-transform shrink-0">
-                  <Package className="w-6 h-6" />
-                </div>
-                <div className="flex-1 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="font-black text-slate-900 dark:text-white text-base">02 x Package</span>
-                    <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300">
-                      টানা ২ দিনের Package
-                    </span>
-                  </div>
-                  <ArrowRight className="w-5 h-5 text-slate-400 group-hover:text-purple-600 group-hover:translate-x-1 transition-all" />
-                </div>
-              </div>
-            </button>
-
-            {/* Option 3: Package x3 */}
-            <button
-              type="button"
-              onClick={() => setConfirmingMode('PACKAGE3')}
-              className="w-full text-left p-4 rounded-xl border-2 border-slate-200 dark:border-slate-700 hover:border-purple-500 dark:hover:border-purple-500 hover:bg-purple-50/50 dark:hover:bg-purple-950/30 transition-all group cursor-pointer relative overflow-hidden"
-            >
-              <div className="flex items-center space-x-3.5">
-                <div className="p-3 bg-purple-100 dark:bg-purple-900/50 text-purple-600 dark:text-purple-300 rounded-xl group-hover:scale-105 transition-transform shrink-0">
-                  <Package className="w-6 h-6" />
-                </div>
-                <div className="flex-1 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="font-black text-slate-900 dark:text-white text-base">03 x Package</span>
-                    <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300">
-                      টানা ৩ দিনের Package
-                    </span>
-                  </div>
-                  <ArrowRight className="w-5 h-5 text-slate-400 group-hover:text-purple-600 group-hover:translate-x-1 transition-all" />
-                </div>
-              </div>
-            </button>
+          {/* Body / Options: Single / Double / Triple side by side */}
+          <div className="p-6">
+            <div className="grid grid-cols-3 gap-2.5">
+              {([
+                { mode: 'SINGLE' as AllocationMode, label: 'Single', hint: 'Gap diye 1 din', Icon: Calendar },
+                { mode: 'PACKAGE2' as AllocationMode, label: 'Double', hint: 'Tana 2 din', Icon: Package },
+                { mode: 'PACKAGE3' as AllocationMode, label: 'Triple', hint: 'Tana 3 din', Icon: Package },
+              ]).map(({ mode, label, hint, Icon }) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setConfirmingMode(mode)}
+                  className={`flex flex-col items-center gap-1.5 p-3.5 rounded-xl border-2 transition-all cursor-pointer ${selectedMode === mode ? 'border-indigo-500 bg-indigo-600 text-white shadow-md' : 'border-slate-200 dark:border-slate-700 hover:border-indigo-500 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/30 text-slate-900 dark:text-white'}`}
+                >
+                  <Icon className={`w-6 h-6 ${selectedMode === mode ? 'text-amber-300' : 'text-indigo-500'}`} />
+                  <span className="font-black text-sm">{label}</span>
+                  <span className={`text-[10px] font-semibold text-center ${selectedMode === mode ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'}`}>{hint}</span>
+                  {selectedMode === mode && <span className="text-[10px] font-black uppercase tracking-wide">Selected</span>}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Footer */}

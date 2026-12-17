@@ -630,7 +630,7 @@ export function autoAllocateDutyMatrix(
         if (len <= 0) return 0;
         if (target >= 2 && len === 1) return 120000;
         if (len < minBlock) return Math.pow(minBlock - len, 2) * 40000;
-        if (len > maxBlock) return Math.pow(len - maxBlock, 2) * 160000;
+        if (len > maxBlock) return Math.pow(len - maxBlock, 2) * 130000;
         return 0;
       };
 
@@ -673,13 +673,13 @@ export function autoAllocateDutyMatrix(
         }
         if (target <= noConsecCutoff) {
           if (curOn === 2) {
-            cost += 60000;
+            cost += 30000;
           } else if (curOn >= 3) {
             cost += 200000 * Math.pow(curOn - 1, 2);
           }
         } else {
           if (curOn > maxOnStreak) {
-            cost += 160000 * Math.pow(curOn - maxOnStreak, 2);
+            cost += 130000 * Math.pow(curOn - maxOnStreak, 2);
           } else if (curOn > 1) {
             cost += 300 * Math.pow(curOn - 1, 2);
           }
@@ -1824,7 +1824,7 @@ export function autoAllocateDutyMatrix(
 
   // Step 7: Final Streak & Block Polish Pass (Single-table 2-opt + Cross-table Compensating Paired Swaps)
   const activeOpenTables = newMatrix.filter((t) => !t.isDisabled && !isStaticDailyUniformDuty(t));
-  for (let pass = 0; pass < (onlyTableId ? 0 : 4); pass++) {
+  for (let pass = 0; pass < (onlyTableId ? 0 : 2); pass++) {
     let anyPassImproved = false;
 
     // 7A: Single-table 2-opt within strict dailyFlightLimits & dailyFlightHeavyLimits
@@ -1834,7 +1834,7 @@ export function autoAllocateDutyMatrix(
       const q = tableTargets[table.id] || {};
       const isTableHeavy = isHeavyDuty(table.id, table.title);
 
-      for (let iter = 0; iter < 1500; iter++) {
+      for (let iter = 0; iter < 400; iter++) {
         let improved = false;
         for (let d1 = 0; d1 < numDays; d1++) {
           for (let d2 = 0; d2 < numDays; d2++) {
@@ -1909,7 +1909,7 @@ export function autoAllocateDutyMatrix(
     // 7B: Cross-table Compensating Paired Swaps:
     // Swap (f1, d1)<->(f2, d2) in table1 AND reverse-swap (f1, d2)<->(f2, d1) in table2
     // so total dailyFlightLoad stays 100% invariant on every day while total streakCost strictly decreases.
-    for (let iter = 0; iter < 800; iter++) {
+    for (let iter = 0; iter < 150; iter++) {
       let pairedImproved = false;
 
       for (const t1 of activeOpenTables) {
@@ -2009,7 +2009,7 @@ export function autoAllocateDutyMatrix(
       const q = tableTargets[table.id] || {};
       const isTableHeavy = isHeavyDuty(table.id, table.title);
 
-      for (let iter = 0; iter < 200; iter++) {
+      for (let iter = 0; iter < 60; iter++) {
         const badFlights = elig.filter((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id) >= 40000);
         if (badFlights.length === 0) break;
 
@@ -3018,11 +3018,15 @@ export function autoAllocateDutyMatrix(
     let seed = 1234567;
     const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
     const totalPen = () => tables.reduce((s, tb) => s + flights.reduce((a, fl) => a + blockPen(tb, fl), 0), 0);
-    for (let iter = 0; iter < 900000; iter++) {
-      const bad: { tb: WorkTable; fl: FlightName }[] = [];
-      tables.forEach((tb) => flights.forEach((fl) => { if (blockPen(tb, fl) > 0) bad.push({ tb, fl }); }));
-      flights.forEach((fl) => { const lim = flightDailyLimits[fl]; if (lim && dailyFlightLoad[fl].some((v) => v > lim.max || v < lim.min)) tables.forEach((tb) => bad.push({ tb, fl })); });
-      if (bad.length === 0) break;
+    let badCache: { tb: WorkTable; fl: FlightName }[] = [];
+    for (let iter = 0; iter < 30000; iter++) {
+      if (iter % 400 === 0) {
+        badCache = [];
+        tables.forEach((tb) => flights.forEach((fl) => { if (blockPen(tb, fl) > 0) badCache.push({ tb, fl }); }));
+        flights.forEach((fl) => { const lim = flightDailyLimits[fl]; if (lim && dailyFlightLoad[fl].some((v) => v > lim.max || v < lim.min)) tables.forEach((tb) => badCache.push({ tb, fl })); });
+        if (badCache.length === 0) break;
+      }
+      const bad = badCache;
       const pick = bad[Math.floor(rnd() * bad.length)];
       const tb = pick.tb;
       const f1 = pick.fl;
@@ -3044,7 +3048,7 @@ export function autoAllocateDutyMatrix(
       dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1;
       dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d1] += 1;
       const after = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
-      const temp = 30 * (1 - iter / 900000) + 0.05;
+      const temp = 30 * (1 - iter / 30000) + 0.05;
       if (iter % 2000 === 0) { const c = totalCost(); if (c < bestCost) { bestCost = c; bestSnap = snapshot(); } }
       if (after > before && rnd() > Math.exp(-(after - before) / temp)) {
         tb.data[f1][d1] += 1; tb.data[f1][d2] -= 1;
@@ -3055,7 +3059,7 @@ export function autoAllocateDutyMatrix(
     }
     if (totalCost() > bestCost) restore(bestSnap);
     // Exhaustive greedy polish: try every day-swap that reduces total cost
-    for (let round = 0; round < 40; round++) {
+    for (let round = 0; round < 6; round++) {
       let improved = false;
       for (const tb of tables) {
         for (const f1 of flights) {
@@ -3087,6 +3091,46 @@ export function autoAllocateDutyMatrix(
         }
       }
       if (!improved) break;
+    }
+    // Final exact reconciliation: allocated == target per flight AND
+    // daily total == daily requirement, in every mode.
+    for (const tb of tables) {
+      const req = tb.dailyRequirements || [];
+      for (let guard = 0; guard < 500; guard++) {
+        const sums = flights.map((fl) => (tb.data[fl] || []).reduce((s, v) => s + v, 0));
+        const diffs = flights.map((fl, i) => sums[i] - (tableTargets[tb.id]?.[fl] ?? 0));
+        const daily = Array.from({ length: numDays }, (_, d) => flights.reduce((s, fl) => s + (tb.data[fl]?.[d] || 0), 0));
+        const overIdx = diffs.findIndex((x) => x > 0);
+        const underIdx = diffs.findIndex((x) => x < 0);
+        const dayOver = daily.findIndex((v, d) => req[d] !== undefined && v > req[d]);
+        const dayUnder = daily.findIndex((v, d) => req[d] !== undefined && v < req[d]);
+        if (overIdx < 0 && underIdx < 0 && dayOver < 0 && dayUnder < 0) break;
+        let done = false;
+        if (underIdx >= 0 && dayUnder >= 0) {
+          const fl = flights[underIdx];
+          tb.data[fl][dayUnder] += 1; dailyFlightLoad[fl][dayUnder] += 1; done = true;
+        } else if (overIdx >= 0 && dayOver >= 0 && (tb.data[flights[overIdx]]?.[dayOver] || 0) > 0) {
+          const fl = flights[overIdx];
+          tb.data[fl][dayOver] -= 1; dailyFlightLoad[fl][dayOver] -= 1; done = true;
+        } else if (overIdx >= 0 && underIdx >= 0) {
+          const fo = flights[overIdx], fu = flights[underIdx];
+          for (let d = 0; d < numDays && !done; d++) {
+            if ((tb.data[fo]?.[d] || 0) > 0) {
+              tb.data[fo][d] -= 1; tb.data[fu][d] += 1;
+              dailyFlightLoad[fo][d] -= 1; dailyFlightLoad[fu][d] += 1; done = true;
+            }
+          }
+        } else if (dayOver >= 0) {
+          // daily exceeds req but quotas exact: remove from a flight present that day
+          // only if some flight is over target elsewhere handled above; else break to avoid quota break
+          const fl = flights.find((f) => (tb.data[f]?.[dayOver] || 0) > 0 && diffs[flights.indexOf(f)] > 0);
+          if (fl) { tb.data[fl][dayOver] -= 1; dailyFlightLoad[fl][dayOver] -= 1; done = true; }
+        } else if (dayUnder >= 0) {
+          const fl = flights.find((f) => diffs[flights.indexOf(f)] < 0);
+          if (fl) { tb.data[fl][dayUnder] += 1; dailyFlightLoad[fl][dayUnder] += 1; done = true; }
+        }
+        if (!done) break;
+      }
     }
 
   }
