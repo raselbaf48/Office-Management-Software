@@ -800,8 +800,11 @@ export function autoAllocateDutyMatrix(
     const q = tableTargets[table.id] || {};
     const isThisTableHeavy = isHeavyDuty(table.id, table.title);
     const maxSerNo = Math.max(1, ...newMatrix.map((tb) => tb.serNo || 1));
-    const serRank01 = maxSerNo > 1 ? ((table.serNo || maxSerNo) - 1) / (maxSerNo - 1) : 0.5; // 0 hardest, 1 easiest
-    const lastDayDifficultyK = 1 + (0.5 - serRank01) * 1.2; // hard duty amplifies high-total flights, easy duty flattens
+    void maxSerNo;
+    // 31st counts stay proportional to flight total regardless of duty
+    // difficulty: hard duties must NOT pile onto the highest-total flight.
+    // Hard/easy balance across flights is enforced by the final repair.
+    const lastDayDifficultyK = 1;
     const noConsecCutoff = Math.ceil(numDays / 2);
     const offDaysPaceCutoff = Math.max(1, Math.round((6 * numDays) / 31));
     const hasSlotTomorrow = (dayIdx: number) => dayIdx + 1 < numDays && reqSlots[dayIdx + 1] > 0;
@@ -2527,6 +2530,36 @@ export function autoAllocateDutyMatrix(
     };
     const maxSerAll = Math.max(1, ...tables.map((tb) => tb.serNo || 1));
     const hardnessOf = new Map(tables.map((tb) => [tb.id, maxSerAll - (tb.serNo || maxSerAll) + 1]));
+    // 31st hard/easy balance: every regular flight's 31st duties should
+    // mix hard and easy in a similar ratio (1st hard, 2nd easy, 3rd hard
+    // alternating), so each flight's average 31st hardness should sit
+    // near the overall average. A very-low-total flight (e.g. Admin, 12)
+    // is exempt from the ratio and may only hold the easiest duty.
+    const thirtyFirstSlots = (fl: FlightName): number[] => {
+      if (lastDayPos < 0) return [];
+      const out: number[] = [];
+      for (const tb of tables) {
+        const n = tb.data[fl]?.[lastDayPos] || 0;
+        for (let k = 0; k < n; k++) out.push(hardnessOf.get(tb.id) || 1);
+      }
+      return out;
+    };
+    const thirtyFirstCostOf = (fl: FlightName): number => {
+      if (lastDayPos < 0) return 0;
+      const mine = thirtyFirstSlots(fl);
+      if (mine.length === 0) return 0;
+      if (lowTotalFlight(fl)) {
+        const all = flights.flatMap((f) => thirtyFirstSlots(f));
+        const minH = all.length ? Math.min(...all) : 1;
+        return mine.reduce((s, h) => s + Math.max(0, h - minH) * 20000, 0);
+      }
+      const regular = flights.filter((f) => !lowTotalFlight(f)).flatMap((f) => thirtyFirstSlots(f));
+      if (regular.length === 0) return 0;
+      const targetAvg = regular.reduce((s, h) => s + h, 0) / regular.length;
+      const avg = mine.reduce((s, h) => s + h, 0) / mine.length;
+      return mine.length * Math.pow(avg - targetAvg, 2) * 400;
+    };
+    const thirtyFirstCost = () => flights.reduce((s, fl) => s + thirtyFirstCostOf(fl), 0);
     const loadCost = (fl: FlightName, cheap = false) => {
       let c = 0;
       const lim = flightDailyLimits[fl];
@@ -2550,15 +2583,10 @@ export function autoAllocateDutyMatrix(
       // Low-total flights: consecutive presence days are near-hard
       // forbidden (above daily-band priority), package blocks exempt.
       c += gapPairCount(fl) * 6000;
-      // 31st difficulty: hard duties (low Ser) belong to high-total
-      // flights; the least-total flight must get the easiest duty.
-      if (!cheap && lastDayPos >= 0 && dailyFlightLoad[fl][lastDayPos] > 0) {
-        const maxTotal = Math.max(1, ...flights.map((f) => flightPeriodTotals[f] || 0));
-        const weight = (maxTotal - (flightPeriodTotals[fl] || 0)) / maxTotal;
-        for (const tb of tables) {
-          if ((tb.data[fl]?.[lastDayPos] || 0) > 0) c += (hardnessOf.get(tb.id) || 1) * weight * 4000;
-        }
-      }
+      // 31st hard/easy balance (see thirtyFirstCostOf): hard duties fall
+      // in a similar ratio on every regular flight; only a very-low-total
+      // flight is restricted to the easiest duty.
+      if (!cheap) c += thirtyFirstCostOf(fl);
       return c;
     };
     const snapshot = () => tables.map((tb) => flights.map((fl) => [...(tb.data[fl] || [])]));
@@ -2931,47 +2959,48 @@ export function autoAllocateDutyMatrix(
         swap(best.tb, best.f1, best.d1, best.f2, best.d2, 1);
       }
     };
-    // 31st difficulty repair: hard duties (low Ser No) on the 31st belong
-    // to high-total flights; the least-total flight gets the easiest
-    // duty (high Ser No) or none. Rectangle swap across two duties and
-    // two days preserves every quota, daily req and daily flight load:
-    // on the 31st the low flight takes the easy duty and the high
-    // flight the hard one; on another day the same pair swaps back.
+    // 31st hard/easy balance repair: hard duties (low Ser No) must fall
+    // in a similar ratio on every regular flight (1st hard, 2nd easy,
+    // 3rd hard alternating) — NOT pile onto the highest-total flight.
+    // Only a very-low-total flight (e.g. Admin) gets easy duty only.
+    // Rectangle swap across two duties and two days preserves every
+    // quota, daily req and daily flight load: on the 31st the two
+    // flights exchange duties; on another day they swap back.
     const thirtyFirstRepair = () => {
       if (lastDayPos < 0) return;
-      const maxTotal = Math.max(1, ...flights.map((f) => flightPeriodTotals[f] || 0));
-      const weightOf = (fl: FlightName) => (maxTotal - (flightPeriodTotals[fl] || 0)) / maxTotal;
-      const rect = (tbH: WorkTable, tbE: WorkTable, fLow: FlightName, fHigh: FlightName, d: number, dir: 1 | -1) => {
-        tbH.data[fLow][lastDayPos] -= dir; tbH.data[fHigh][lastDayPos] += dir;
-        tbE.data[fHigh][lastDayPos] -= dir; tbE.data[fLow][lastDayPos] += dir;
-        tbH.data[fHigh][d] -= dir; tbH.data[fLow][d] += dir;
-        tbE.data[fLow][d] -= dir; tbE.data[fHigh][d] += dir;
+      const rect = (tbA: WorkTable, tbB: WorkTable, f1: FlightName, f2: FlightName, d: number, dir: 1 | -1) => {
+        tbA.data[f1][lastDayPos] -= dir; tbA.data[f2][lastDayPos] += dir;
+        tbB.data[f2][lastDayPos] -= dir; tbB.data[f1][lastDayPos] += dir;
+        tbA.data[f2][d] -= dir; tbA.data[f1][d] += dir;
+        tbB.data[f1][d] -= dir; tbB.data[f2][d] += dir;
       };
       for (let iter = 0; iter < 30; iter++) {
-        let best: { tbH: WorkTable; tbE: WorkTable; fLow: FlightName; fHigh: FlightName; d: number; gain: number; cost: number } | null = null;
-        for (const tbH of tables) {
-          for (const fLow of flights) {
-            if ((tbH.data[fLow]?.[lastDayPos] || 0) === 0) continue;
-            for (const tbE of tables) {
-              if (tbE === tbH) continue;
-              const hDiff = (hardnessOf.get(tbH.id) || 1) - (hardnessOf.get(tbE.id) || 1);
-              if (hDiff <= 0) continue;
-              for (const fHigh of flights) {
-                if (fHigh === fLow || (tbE.data[fHigh]?.[lastDayPos] || 0) === 0) continue;
-                const gain = hDiff * (weightOf(fLow) - weightOf(fHigh));
-                if (gain <= 0.01) continue;
+        const cost0 = thirtyFirstCost();
+        if (cost0 <= 0.01) break;
+        let best: { tbA: WorkTable; tbB: WorkTable; f1: FlightName; f2: FlightName; d: number; gain: number; cost: number } | null = null;
+        for (const tbA of tables) {
+          for (const f1 of flights) {
+            if ((tbA.data[f1]?.[lastDayPos] || 0) === 0) continue;
+            for (const tbB of tables) {
+              if (tbB === tbA) continue;
+              if ((hardnessOf.get(tbA.id) || 1) === (hardnessOf.get(tbB.id) || 1)) continue;
+              for (const f2 of flights) {
+                if (f2 === f1 || (tbB.data[f2]?.[lastDayPos] || 0) === 0) continue;
                 for (let d = 0; d < numDays; d++) {
                   if (d === lastDayPos) continue;
-                  if ((tbH.data[fHigh]?.[d] || 0) === 0 || (tbE.data[fLow]?.[d] || 0) === 0) continue;
-                  const cellBefore = cellCapPen(tbH, fLow) + cellCapPen(tbH, fHigh) + cellCapPen(tbE, fLow) + cellCapPen(tbE, fHigh);
-                  const blockBefore = blockPen(tbH, fLow) + blockPen(tbH, fHigh) + blockPen(tbE, fLow) + blockPen(tbE, fHigh);
-                  rect(tbH, tbE, fLow, fHigh, d, 1);
-                  const cellDelta = (cellCapPen(tbH, fLow) + cellCapPen(tbH, fHigh) + cellCapPen(tbE, fLow) + cellCapPen(tbE, fHigh)) - cellBefore;
-                  const blockDelta = (blockPen(tbH, fLow) + blockPen(tbH, fHigh) + blockPen(tbE, fLow) + blockPen(tbE, fHigh)) - blockBefore;
-                  rect(tbH, tbE, fLow, fHigh, d, -1);
-                  if (cellDelta <= 0 && blockDelta < 4000 &&
+                  if ((tbA.data[f2]?.[d] || 0) === 0 || (tbB.data[f1]?.[d] || 0) === 0) continue;
+                  const cellBefore = cellCapPen(tbA, f1) + cellCapPen(tbA, f2) + cellCapPen(tbB, f1) + cellCapPen(tbB, f2);
+                  const blockBefore = blockPen(tbA, f1) + blockPen(tbA, f2) + blockPen(tbB, f1) + blockPen(tbB, f2);
+                  const gapBefore = gapPairCount(f1) + gapPairCount(f2);
+                  rect(tbA, tbB, f1, f2, d, 1);
+                  const gain = cost0 - thirtyFirstCost();
+                  const cellDelta = (cellCapPen(tbA, f1) + cellCapPen(tbA, f2) + cellCapPen(tbB, f1) + cellCapPen(tbB, f2)) - cellBefore;
+                  const blockDelta = (blockPen(tbA, f1) + blockPen(tbA, f2) + blockPen(tbB, f1) + blockPen(tbB, f2)) - blockBefore;
+                  const gapDelta = (gapPairCount(f1) + gapPairCount(f2)) - gapBefore;
+                  rect(tbA, tbB, f1, f2, d, -1);
+                  if (gain > 0.01 && cellDelta <= 0 && gapDelta <= 0 && blockDelta < 4000 &&
                     (!best || gain > best.gain || (gain === best.gain && blockDelta < best.cost))) {
-                    best = { tbH, tbE, fLow, fHigh, d, gain, cost: blockDelta };
+                    best = { tbA, tbB, f1, f2, d, gain, cost: blockDelta };
                   }
                 }
               }
@@ -2979,12 +3008,13 @@ export function autoAllocateDutyMatrix(
           }
         }
         if (!best) break;
-        rect(best.tbH, best.tbE, best.fLow, best.fHigh, best.d, 1);
+        rect(best.tbA, best.tbB, best.f1, best.f2, best.d, 1);
       }
-      // Fallback: if the least-total flight still holds a 31st duty that
+      // Fallback: if a very-low-total flight still holds a 31st duty that
       // is not the easiest assigned that day, move it off the 31st via a
       // same-table day swap (quota/req preserved, gap/cell not worsened).
       const least = flights.reduce((a, b) => ((flightPeriodTotals[a] || 0) <= (flightPeriodTotals[b] || 0) ? a : b));
+      if (!lowTotalFlight(least)) return;
       for (let iter = 0; iter < 10; iter++) {
         const assigned = tables.filter((tb) => flights.some((fl) => (tb.data[fl]?.[lastDayPos] || 0) > 0));
         const maxSer31 = Math.max(0, ...assigned.map((tb) => tb.serNo || 0));
