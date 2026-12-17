@@ -35,7 +35,7 @@ import {
   ArrowLeft,
   Calendar,
   Eye,
-  CheckCircle2, Clock, History, AlertTriangle, ChevronLeft, ChevronRight } from 'lucide-react';
+  CheckCircle2, Clock, History, AlertTriangle, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
 import { exportDutyRatioDocx } from '../utils/docxExport';
 import { ImportDutyRatioModal } from './ImportDutyRatioModal';
 import { FlightDutyCalendarModal } from './FlightDutyCalendarModal';
@@ -488,7 +488,11 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
   const [settingsTab, setSettingsTab] = useState<'Overall' | 'Mechanics' | 'Avionics' | 'GCS' | null>(null);
   const [editingCalendar, setEditingCalendar] = useState<{tableIdx: number, flight: FlightName} | null>(null);
   const [autoAllocateToast, setAutoAllocateToast] = useState<boolean>(false);
-  const [isAutoAllocateModalOpen, setIsAutoAllocateModalOpen] = useState<boolean>(false);
+  const [allocMenuOpen, setAllocMenuOpen] = useState<boolean>(false);
+  const [allocAutoOpen, setAllocAutoOpen] = useState<boolean>(false);
+  const [allocationKind, setAllocationKind] = useState<'MANUAL' | 'AUTO'>(() => {
+    try { return JSON.parse(localStorage.getItem('baf_duty_alloc_modes_v1') || '{}').kind === 'MANUAL' ? 'MANUAL' : 'AUTO'; } catch { return 'AUTO'; }
+  });
   const [allocatedModeInfo, setAllocatedModeInfo] = useState<{ mode: string, desc: string }>({
     mode: 'Single',
     desc: 'Duties distributed with optimal gaps',
@@ -501,8 +505,23 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
   const [dutyAllocOverrides, setDutyAllocOverrides] = useState<Record<string, AllocationMode>>(() => {
     try { return JSON.parse(localStorage.getItem('baf_duty_alloc_modes_v1') || '{}').overrides || {}; } catch { return {}; }
   });
-  const persistAllocModes = (overall: AllocationMode, overrides: Record<string, AllocationMode>) => {
-    try { localStorage.setItem('baf_duty_alloc_modes_v1', JSON.stringify({ overall, overrides })); } catch { /* ignore */ }
+  const persistAllocModes = (overall: AllocationMode, overrides: Record<string, AllocationMode>, kind: 'MANUAL' | 'AUTO' = allocationKind) => {
+    try { localStorage.setItem('baf_duty_alloc_modes_v1', JSON.stringify({ overall, overrides, kind })); } catch { /* ignore */ }
+  };
+  const allocationLabel = allocationKind === 'MANUAL'
+    ? 'Manual'
+    : overallAllocMode === 'PACKAGE2' ? 'Double' : overallAllocMode === 'PACKAGE3' ? 'Triple' : 'Single';
+  const handleSelectManualAllocation = () => {
+    setAllocationKind('MANUAL');
+    persistAllocModes(overallAllocMode, dutyAllocOverrides, 'MANUAL');
+    setAllocMenuOpen(false);
+    setAllocAutoOpen(false);
+  };
+  const handleSelectAutoAllocation = (mode: AllocationMode) => {
+    setAllocationKind('AUTO');
+    setAllocMenuOpen(false);
+    setAllocAutoOpen(false);
+    handleTriggerAutoAllocate(mode);
   };
   const allocModeLabel = (m: AllocationMode) =>
     m === 'PACKAGE2' ? '02 x Package' : m === 'PACKAGE3' ? '03 x Package' : '01 x Single Duty';
@@ -520,7 +539,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
       });
     }
     setOverallAllocMode(allocMode);
-    persistAllocModes(allocMode, dutyAllocOverrides);
+    persistAllocModes(allocMode, dutyAllocOverrides, 'AUTO');
     const allocatedMatrix = autoAllocateDutyMatrix(matrix, activeManpower, allocMode, {
       periodMode: ratioPeriodMode,
       dayIndices: ratioPeriodMode === 'WEEKLY' ? activeColumns.map(c => c.dayIdx) : undefined,
@@ -540,7 +559,6 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
         ? 'Duties spread out with optimal rest gaps between days. Click Save to apply.'
         : 'Duties grouped into consecutive-day packages. Click Save to apply.',
     });
-    setIsAutoAllocateModalOpen(false);
     setAutoAllocateToast(true);
     setTimeout(() => setAutoAllocateToast(false), 4000);
   };
@@ -1413,16 +1431,6 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
 
                 {(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') ? (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => setIsAutoAllocateModalOpen(true)}
-                      className="flex items-center space-x-2 px-4 py-2 rounded-xl text-sm font-bold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white shadow-sm hover:shadow-md transition-all cursor-pointer"
-                      title="Auto Allocate Daily Duties based on balanced manpower ratio"
-                    >
-                      <Sparkles className="w-4 h-4 text-amber-300 animate-pulse" />
-                      <span>Auto Allocate</span>
-                    </button>
-
                     {/* Manual Duty Cell Input Mode Toggle: Click System vs + / - System */}
                     <div className="inline-flex items-center bg-slate-200/80 dark:bg-slate-800 p-1 rounded-xl border border-slate-300/80 dark:border-slate-700 shadow-xs">
                       <button
@@ -1464,14 +1472,73 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
                     type="button"
                     onClick={onRequestAdminAccess}
                     className="flex items-center space-x-2 px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 cursor-pointer"
-                    title="Admin access required to Auto Allocate"
+                    title="Admin access required for Allocation"
                   >
                     <Lock className="w-4 h-4 text-slate-400" />
-                    <span>Auto Allocate</span>
+                    <span>Allocation: {allocationLabel}</span>
                   </button>
                 )}
               </div>
             </div>
+
+            {(role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'OWNER') && (
+              <div className="flex justify-center -mt-3 mb-6 relative z-30">
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => { setAllocMenuOpen(!allocMenuOpen); setAllocAutoOpen(false); }}
+                    className="flex items-center space-x-2 px-4 py-2 rounded-xl text-sm font-bold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white shadow-sm hover:shadow-md transition-all cursor-pointer"
+                    title="Allocation: Manual or Auto (Single / Double / Triple)"
+                  >
+                    <Sparkles className="w-4 h-4 text-amber-300" />
+                    <span>Allocation: {allocationLabel}</span>
+                    <ChevronDown className={`w-4 h-4 transition-transform ${allocMenuOpen ? 'rotate-180' : ''}`} />
+                  </button>
+                  {allocMenuOpen && (
+                    <>
+                      <div className="fixed inset-0 z-10" onClick={() => { setAllocMenuOpen(false); setAllocAutoOpen(false); }} />
+                      <div className="absolute left-1/2 -translate-x-1/2 top-full mt-2 z-20 w-60 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5">
+                        <button
+                          type="button"
+                          onClick={handleSelectManualAllocation}
+                          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer ${allocationKind === 'MANUAL' ? 'bg-indigo-600 text-white' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                        >
+                          <span>Manual</span>
+                          {allocationKind === 'MANUAL' && <Check className="w-4 h-4" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAllocAutoOpen(!allocAutoOpen)}
+                          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer ${allocationKind === 'AUTO' ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                        >
+                          <span>Auto</span>
+                          <ChevronDown className={`w-4 h-4 transition-transform ${allocAutoOpen ? 'rotate-180' : ''}`} />
+                        </button>
+                        {allocAutoOpen && (
+                          <div className="ml-3 mt-1 space-y-1 border-l-2 border-indigo-200 dark:border-indigo-800 pl-2">
+                            {([
+                              { mode: 'SINGLE' as AllocationMode, label: 'Single', hint: 'Gap diye 1 din' },
+                              { mode: 'PACKAGE2' as AllocationMode, label: 'Double', hint: 'Tana 2 din package' },
+                              { mode: 'PACKAGE3' as AllocationMode, label: 'Triple', hint: 'Tana 3 din package' },
+                            ]).map((opt) => (
+                              <button
+                                key={opt.mode}
+                                type="button"
+                                onClick={() => handleSelectAutoAllocation(opt.mode)}
+                                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-bold transition-all cursor-pointer ${allocationKind === 'AUTO' && overallAllocMode === opt.mode ? 'bg-indigo-600 text-white' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                              >
+                                <span>{opt.label} <span className="text-[11px] font-medium opacity-70">({opt.hint})</span></span>
+                                {allocationKind === 'AUTO' && overallAllocMode === opt.mode && <Check className="w-4 h-4" />}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
 
             {showAllTableInfo && (
               <div className="bg-indigo-50/90 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 rounded-2xl p-4 shadow-xs mb-6">
@@ -2666,15 +2733,6 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
           setGearTableId(null);
           if (idx >= 0) handleResetTable(idx);
         }}
-      />
-
-      {/* Auto Allocate Mode Selection Modal (Single vs Package) */}
-      <AutoAllocateModal
-        isOpen={isAutoAllocateModalOpen}
-        onClose={() => setIsAutoAllocateModalOpen(false)}
-        onSelectMode={(mode) => handleTriggerAutoAllocate(mode)}
-        ratioPeriodMode={ratioPeriodMode}
-        weeklyRangeLabel={`${formatShortDate(weeklyStartDate)} – ${formatShortDate(weeklyEndDate)}`}
       />
 
       {/* Ratio History & Versioning Modal */}

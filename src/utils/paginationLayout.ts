@@ -84,7 +84,7 @@ export function measureDomLayoutGeometry(rootEl: HTMLElement): RawLayoutGeometry
     const tbodyEl = tbl.querySelector('tbody');
     const theadRect = theadEl ? theadEl.getBoundingClientRect() : null;
     const tbodyRect = tbodyEl ? tbodyEl.getBoundingClientRect() : null;
-    const rows = Array.from(tbl.querySelectorAll('tbody tr')).map((row) => {
+    const rows = Array.from(tbl.querySelectorAll('tbody tr, tfoot tr')).map((row) => {
       const rr = row.getBoundingClientRect();
       return {
         top: toLocalY(rr.top),
@@ -429,6 +429,47 @@ export function computePageSlices(
             }
           }
         }
+      }
+    }
+
+    // FINAL GUARD: never slice through a table row or a keep-together block
+    // (e.g. a whole duty table). Snap the cut to the block/row top so it moves
+    // wholly to the next page, unless that would waste >35% of the page.
+    if (sliceEndPx < totalHeightPx) {
+      for (let guardIter = 0; guardIter < 8; guardIter++) {
+        let adjusted = false;
+        for (const block of keepTogetherBlocks) {
+          const blockHeight = block.bottomPx - block.topPx;
+          if (
+            sliceEndPx > block.topPx + Math.round(4 * scaleY) &&
+            sliceEndPx < block.bottomPx - Math.round(2 * scaleY) &&
+            block.topPx > sliceStartPx + minBlockLeadPx &&
+            blockHeight <= maxPageContentPx - Math.round(4 * scaleY)
+          ) {
+            sliceEndPx = Math.max(sliceStartPx + Math.round(4 * scaleY), block.topPx - Math.round(4 * scaleY));
+            nextSliceStartPx = Math.max(sliceEndPx, block.topPx - Math.round(1 * scaleY));
+            adjusted = true;
+            break;
+          }
+        }
+        if (adjusted) continue;
+        for (const tbl of tableInfos) {
+          const row = tbl.rows.find(
+            (r) => sliceEndPx > r.topPx + Math.round(2 * scaleY) && sliceEndPx < r.bottomPx - Math.round(2 * scaleY)
+          );
+          if (!row) continue;
+          const wasteIfRowTop = targetEndPx - row.topPx;
+          if (row.topPx > sliceStartPx + minProgressPx && wasteIfRowTop <= availableBodyPx * 0.35) {
+            sliceEndPx = row.topPx;
+            nextSliceStartPx = row.topPx;
+          } else {
+            sliceEndPx = Math.min(totalHeightPx, row.bottomPx);
+            nextSliceStartPx = sliceEndPx;
+          }
+          adjusted = true;
+          break;
+        }
+        if (!adjusted) break;
       }
     }
 
