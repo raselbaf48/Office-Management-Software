@@ -2955,12 +2955,14 @@ export function autoAllocateDutyMatrix(
         const under = flights.find((fl) => (tb.data[fl] || []).reduce((s, v) => s + v, 0) < (tableTargets[tb.id]?.[fl] ?? 0));
         if (!over || !under) break;
         let moved = false;
+        for (let pass = 0; pass < 2 && !moved; pass++) {
         for (let d = 0; d < numDays; d++) {
-          if ((tb.data[over]?.[d] || 0) > 0 && (tb.data[under]?.[d] || 0) === 0) {
+          if ((tb.data[over]?.[d] || 0) > 0 && (pass === 1 || (tb.data[under]?.[d] || 0) === 0)) {
             tb.data[over][d] -= 1; tb.data[under][d] += 1;
             dailyFlightLoad[over][d] -= 1; dailyFlightLoad[under][d] += 1;
             moved = true; break;
           }
+        }
         }
         if (!moved) break;
       }
