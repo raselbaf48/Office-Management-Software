@@ -1052,7 +1052,7 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
   };
 
   return (
-    <div className="w-full flex flex-col bg-slate-50 dark:bg-slate-900 print:bg-white print:overflow-visible">
+    <div className="w-full max-w-full overflow-x-hidden flex flex-col bg-slate-50 dark:bg-slate-900 print:bg-white print:overflow-visible">
       <div className="w-full pt-2 px-1 sm:px-2 md:px-3 max-w-none mx-auto animate-fadeIn space-y-4 print:hidden">
       {/* Top Banner & Header */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
@@ -1662,7 +1662,7 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
                 </div>
               </div>
                 {/* Table Body (Monthly 31 Days or Weekly 7 Days with Date + Day) */}
-                <div className="w-full overflow-x-auto">
+                <div className="w-full max-w-full overflow-x-auto">
                   <table className={`w-full text-xs text-center border-collapse table-auto md:table-fixed ${ratioPeriodMode === 'WEEKLY' ? 'min-w-[660px]' : (dutyCellInputMode === 'stepper' ? 'min-w-[1860px]' : 'min-w-[940px]')}`}>
                     <colgroup>
                       <col className="w-24 sm:w-28 min-w-[90px]" />
@@ -2038,7 +2038,7 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
                   Total Allocated: {flights.reduce((s, fl) => s + (periodFlightTotalsOverall[fl] || 0), 0)} / {periodTotalSlotsOverall}
                 </div>
               </div>
-              <div className="w-full overflow-x-auto">
+              <div className="w-full max-w-full overflow-x-auto">
                 <table className="w-full text-xs text-center border-collapse">
                   <thead>
                     <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold border-b border-slate-200 dark:border-slate-700">
@@ -2153,7 +2153,7 @@ desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু 
                   )}
                 </div>
               </div>
-              <div className="w-full overflow-x-auto">
+              <div className="w-full max-w-full overflow-x-auto">
                 <table className={`w-full text-xs text-center border-collapse table-fixed ${ratioPeriodMode === 'WEEKLY' ? 'min-w-[660px]' : (dutyCellInputMode === 'stepper' ? 'min-w-[1860px]' : 'min-w-[760px] sm:min-w-[960px]')}`}>
                   <colgroup>
                     <col className="w-24 sm:w-40 max-w-[95px] sm:max-w-none" />

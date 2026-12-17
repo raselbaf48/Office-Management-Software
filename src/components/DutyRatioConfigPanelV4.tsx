@@ -1445,7 +1445,7 @@ export const DutyRatioConfigPanel: React.FC<DutyRatioConfigPanelProps> = ({ acti
               <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-4">
                 <div className="font-bold underline text-center sm:text-left text-slate-800 dark:text-slate-200 text-base">EFFECTIVE MANPOWER</div>
               </div>
-              <div className="overflow-x-auto mb-6">
+              <div className="overflow-x-auto max-w-full mb-6">
                 <table className="w-full border-collapse border border-slate-400 dark:border-slate-700 text-center bg-white dark:bg-slate-900 text-sm">
                   <thead className="bg-slate-100 dark:bg-slate-800">
                     <tr>
@@ -1491,7 +1491,7 @@ export const DutyRatioConfigPanel: React.FC<DutyRatioConfigPanelProps> = ({ acti
                 </button>
                 
                 {showNominalRoll && (
-                  <div className="p-0 overflow-x-auto">
+                  <div className="p-0">
                     {/* Flight / Trade & Rank Filter Bar */}
                     <div className="flex flex-col gap-2.5 px-4 py-2.5 bg-slate-100 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700">
                       {/* Row 1: Flight / Trade Filter & Total Counter */}
@@ -1564,7 +1564,8 @@ export const DutyRatioConfigPanel: React.FC<DutyRatioConfigPanelProps> = ({ acti
                       </span>
                     </div>
 
-                    <table className="w-full text-xs border-collapse table-auto">
+                    <div className="overflow-x-auto max-w-full">
+                    <table className="w-full min-w-[640px] text-xs border-collapse table-auto">
                       <thead className="bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">
                         <tr>
                           <th className="px-3 py-2 text-center border-b border-slate-300 dark:border-slate-600 whitespace-nowrap">Ser No</th>
@@ -1674,6 +1675,7 @@ export const DutyRatioConfigPanel: React.FC<DutyRatioConfigPanelProps> = ({ acti
                         })}
                       </tbody>
                     </table>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1687,7 +1689,7 @@ export const DutyRatioConfigPanel: React.FC<DutyRatioConfigPanelProps> = ({ acti
       {(!activeTab || activeTab === 'DUTY_DISTRIBUTION') && (
         <>
           {/* DISTRIBUTION AS PER MANPOWER */}
-          <div className="mb-8 overflow-x-auto">
+          <div className="mb-8">
             <div className="text-center mb-2">
               <div className="font-bold underline text-sm mb-0.5">DISTRIBUTION AS PER MANPOWER</div>
               <div className="flex items-center justify-center gap-2">
@@ -1701,6 +1703,7 @@ export const DutyRatioConfigPanel: React.FC<DutyRatioConfigPanelProps> = ({ acti
                 </span>
               </div>
             </div>
+            <div className="overflow-x-auto max-w-full">
             <table className="border-collapse border border-slate-400 dark:border-slate-700 text-center w-full min-w-[900px] text-[13px] bg-white dark:bg-slate-900">
               <thead>
                 <tr>
@@ -1765,10 +1768,11 @@ export const DutyRatioConfigPanel: React.FC<DutyRatioConfigPanelProps> = ({ acti
                 </tr>
               </tbody>
             </table>
+            </div>
           </div>
 
           {/* DISTRIBUTION AS PER FLIGHT / TRADE */}
-          <div className="overflow-x-auto pb-4">
+          <div className="pb-4">
             <div className="flex flex-col items-center justify-center mb-4 w-full gap-2">
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <div className="font-bold underline text-sm text-center">
@@ -1797,6 +1801,7 @@ export const DutyRatioConfigPanel: React.FC<DutyRatioConfigPanelProps> = ({ acti
               </div>
             </div>
             
+            <div className="overflow-x-auto max-w-full">
             <table className="border-collapse border border-slate-400 dark:border-slate-700 text-center w-full min-w-[900px] bg-white dark:bg-slate-900 text-sm">
               <thead>
                 <tr>
@@ -1981,7 +1986,7 @@ export const DutyRatioConfigPanel: React.FC<DutyRatioConfigPanelProps> = ({ acti
                 </tr>
               </tbody>
             </table>
-            
+            </div>
             <div className="flex justify-end mt-3">
               <button 
                 type="button"
