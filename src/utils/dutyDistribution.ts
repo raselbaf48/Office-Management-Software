@@ -1338,14 +1338,8 @@ export function autoAllocateDutyMatrix(
     }
   });
 
-  // Sync tableTargets & flight daily/heavy limits to actual post-Step-3 allocated counts
-  newMatrix.forEach((t) => {
-    if (t.isDisabled) return;
-    if (!tableTargets[t.id]) tableTargets[t.id] = {};
-    flights.forEach((fl) => {
-      tableTargets[t.id][fl] = (t.data[fl] || []).reduce((a, b) => a + b, 0);
-    });
-  });
+  // NOTE: tableTargets must stay as the displayed targets — never sync them
+  // to allocated counts, or quota mismatches become invisible to repair.
   flights.forEach((fl, flIdx) => {
     const actualTotal = dailyFlightLoad[fl].reduce((a, b) => a + b, 0);
     flightPeriodTotals[fl] = actualTotal;
