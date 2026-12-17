@@ -749,6 +749,9 @@ export function autoAllocateDutyMatrix(
 
     const q = tableTargets[table.id] || {};
     const isThisTableHeavy = isHeavyDuty(table.id, table.title);
+    const maxSerNo = Math.max(1, ...newMatrix.map((tb) => tb.serNo || 1));
+    const serRank01 = maxSerNo > 1 ? ((table.serNo || maxSerNo) - 1) / (maxSerNo - 1) : 0.5; // 0 hardest, 1 easiest
+    const lastDayDifficultyK = 1 + (0.5 - serRank01) * 1.2; // hard duty amplifies high-total flights, easy duty flattens
     const noConsecCutoff = Math.ceil(numDays / 2);
     const offDaysPaceCutoff = Math.max(1, Math.round((6 * numDays) / 31));
     const hasSlotTomorrow = (dayIdx: number) => dayIdx + 1 < numDays && reqSlots[dayIdx + 1] > 0;
@@ -1024,8 +1027,8 @@ export function autoAllocateDutyMatrix(
 
           // 31st: flights with more total duty get proportionally more, never all of it
           if (d === lastDayPos && a.onStreak === 0 && b.onStreak === 0) {
-            const aDeficit = a.lastDayShare * 10 - a.lastDayCount;
-            const bDeficit = b.lastDayShare * 10 - b.lastDayCount;
+            const aDeficit = Math.pow(a.lastDayShare, lastDayDifficultyK) * 10 - a.lastDayCount;
+            const bDeficit = Math.pow(b.lastDayShare, lastDayDifficultyK) * 10 - b.lastDayCount;
             if (Math.abs(aDeficit - bDeficit) > 0.01) return bDeficit - aDeficit;
           }
 

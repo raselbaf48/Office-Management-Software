@@ -660,7 +660,12 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
     if (t.includes('AIRFIELD') || t.includes('AIRPORT')) return 'Airfield';
     if (t.includes('RECEPTION') || t.includes('RECEIPTION')) return 'Reception';
     if (t.includes('HALISHAHAR')) return 'Halishahar';
-    return table.dutyCode || table.title.slice(0, 10);
+    if (table.shortName && !table.shortName.toUpperCase().startsWith('CUST_')) return table.shortName;
+    const cleanTitle = (table.title || '').trim().replace(/\s+DUTY$/i, '');
+    if (cleanTitle && !cleanTitle.toUpperCase().startsWith('CUST_')) {
+      return cleanTitle.length > 12 ? cleanTitle.slice(0, 12) : cleanTitle;
+    }
+    return 'Custom Duty';
   };
 
   // Color schemes for each table matching official sheet colors
