@@ -2840,6 +2840,20 @@ export function autoAllocateDutyMatrix(
     const blockPen = (tb: WorkTable, fl: FlightName) => {
       setModeForTable(tb.id);
       let pen = 0;
+      // Cell-cap (balanced fill): no date gets 2 while another date is
+      // empty for the same flight/duty; quota<=days => every cell <=1,
+      // quota 32-62 => cells <=2 and no empty date.
+      {
+        const quota = tableTargets[tb.id]?.[fl] ?? 0;
+        const capMax = Math.max(1, Math.ceil(quota / numDays));
+        const capMin = Math.floor(quota / numDays);
+        const arr0 = tb.data[fl] || [];
+        for (let d = 0; d < numDays; d++) {
+          const v = arr0[d] || 0;
+          if (v > capMax) pen += (v - capMax) * 20000;
+          if (v < capMin) pen += (capMin - v) * 20000;
+        }
+      }
       let run = 0;
       const arr = tb.data[fl] || [];
       for (let d = 0; d <= numDays; d++) {
@@ -2996,11 +3010,17 @@ export function autoAllocateDutyMatrix(
         for (let d = 0; d < numDays; d++) {
           if (req[d] === undefined) continue;
           if (daily[d] > req[d]) {
-            const load = Math.max(...flights.map((fl) => dailyFlightLoad[fl][d]));
+            // Prefer draining a cell that is over its balanced-fill cap.
+            const overCap = overIdx >= 0 && (tb.data[flights[overIdx]]?.[d] || 0) > Math.max(1, Math.ceil((tableTargets[tb.id]?.[flights[overIdx]] ?? 0) / numDays)) ? 1000 : 0;
+            const load = Math.max(...flights.map((fl) => dailyFlightLoad[fl][d])) + overCap;
             if (load > bestOverLoad) { bestOverLoad = load; dayOver = d; }
           }
           if (daily[d] < req[d] && underIdx >= 0) {
-            const load = dailyFlightLoad[flights[underIdx]][d];
+            // Prefer filling a date where this flight is still under cap
+            // (empty date first) so reconciliation never stacks a 2.
+            const cell = tb.data[flights[underIdx]]?.[d] || 0;
+            const cap = Math.max(1, Math.ceil((tableTargets[tb.id]?.[flights[underIdx]] ?? 0) / numDays));
+            const load = dailyFlightLoad[flights[underIdx]][d] + (cell >= cap ? 1000 : cell * 10);
             if (load < bestUnderLoad) { bestUnderLoad = load; dayUnder = d; }
           } else if (daily[d] < req[d] && dayUnder < 0) dayUnder = d;
         }
@@ -3037,10 +3057,27 @@ export function autoAllocateDutyMatrix(
     // Exact quota/req FIRST, then band repair (which preserves both).
     reconcileExact();
     const idealOf = (fl: FlightName) => (flightPeriodTotals[fl] || 0) / numDays;
+    // Cell-cap (balanced fill) penalty, near-hard: while any date is empty
+    // for a flight in a duty, that flight must not hold 2 on one date;
+    // fill 1 on each date first. quota<=days: cells <=1. quota 32-62:
+    // cells <=2 and zero empty dates (2-cells = quota-days).
+    const cellCapPen = (tb: WorkTable, fl: FlightName) => {
+      const quota = tableTargets[tb.id]?.[fl] ?? 0;
+      const capMax = Math.max(1, Math.ceil(quota / numDays));
+      const capMin = Math.floor(quota / numDays);
+      const arr = tb.data[fl] || [];
+      let pen = 0;
+      for (let d = 0; d < numDays; d++) {
+        const v = arr[d] || 0;
+        if (v > capMax) pen += (v - capMax) * 20000;
+        if (v < capMin) pen += (capMin - v) * 20000;
+      }
+      return pen;
+    };
     const blockPen = (tb: WorkTable, fl: FlightName) => {
       setModeForTable(tb.id);
       const quota = tableTargets[tb.id]?.[fl] ?? 0;
-      let pen = 0; let run = 0;
+      let pen = cellCapPen(tb, fl); let run = 0;
       const arr = tb.data[fl] || [];
       for (let d = 0; d <= numDays; d++) {
         if (d < numDays && arr[d] > 0) { run++; continue; }
@@ -3113,7 +3150,8 @@ export function autoAllocateDutyMatrix(
         if ((tb.data[f1]?.[d] || 0) > 0 && ((d > 0 && (tb.data[f1]?.[d - 1] || 0) > 0) || (d + 1 < numDays && (tb.data[f1]?.[d + 1] || 0) > 0))) runDays.push(d);
       }
       const overDays: number[] = []; { const lim = flightDailyLimits[f1]; for (let d = 0; d < numDays; d++) if (lim && dailyFlightLoad[f1][d] > lim.max && (tb.data[f1]?.[d] || 0) > 0) overDays.push(d); }
-      const d1 = overDays.length && rnd() < 0.6 ? overDays[Math.floor(rnd() * overDays.length)] : runDays.length ? runDays[Math.floor(rnd() * runDays.length)] : Math.floor(rnd() * numDays);
+      const cellBadDays: number[] = []; { const cap = Math.max(1, Math.ceil((tableTargets[tb.id]?.[f1] ?? 0) / numDays)); for (let d = 0; d < numDays; d++) if ((tb.data[f1]?.[d] || 0) > cap) cellBadDays.push(d); }
+      const d1 = cellBadDays.length && rnd() < 0.7 ? cellBadDays[Math.floor(rnd() * cellBadDays.length)] : overDays.length && rnd() < 0.6 ? overDays[Math.floor(rnd() * overDays.length)] : runDays.length ? runDays[Math.floor(rnd() * runDays.length)] : Math.floor(rnd() * numDays);
       const d2 = Math.floor(rnd() * numDays);
       if (d1 === d2) continue;
       if ((tb.data[f1]?.[d1] || 0) === 0 || (tb.data[f2]?.[d2] || 0) === 0) continue;
@@ -3134,7 +3172,10 @@ export function autoAllocateDutyMatrix(
       }
     }
     if (totalCost() > bestCost) restore(bestSnap);
-    // Exhaustive greedy polish: try every day-swap that reduces total cost
+    // Exhaustive greedy polish: try every day-swap that reduces total cost.
+    // blockPen includes the near-hard cell-cap penalty, so this polish can
+    // never re-stack a 2 into a cell while another date is empty.
+    const runGreedyPolish = () => {
     for (let round = 0; round < 6; round++) {
       let improved = false;
       for (const tb of tables) {
@@ -3146,7 +3187,8 @@ export function autoAllocateDutyMatrix(
             if ((tb.data[f1]?.[d1] || 0) === 0) continue;
             const inRun = (d1 > 0 && (tb.data[f1]?.[d1 - 1] || 0) > 0) || (d1 + 1 < numDays && (tb.data[f1]?.[d1 + 1] || 0) > 0);
             const overDay = lim1 && dailyFlightLoad[f1][d1] > lim1.max;
-            if (!inRun && !overDay) continue;
+            const cellBadDay = (tb.data[f1]?.[d1] || 0) > Math.max(1, Math.ceil((tableTargets[tb.id]?.[f1] ?? 0) / numDays));
+            if (!inRun && !overDay && !cellBadDay) continue;
             for (const f2 of flights) {
               if (f2 === f1) continue;
               for (let d2 = 0; d2 < numDays; d2++) {
@@ -3168,6 +3210,8 @@ export function autoAllocateDutyMatrix(
       }
       if (!improved) break;
     }
+    };
+    runGreedyPolish();
     // Hard band repair: every flight's daily load must sit inside
     // [floor(total/days), ceil(total/days)]. Same-table day swaps between
     // two flights preserve every quota and every daily requirement, so
@@ -3209,10 +3253,13 @@ export function autoAllocateDutyMatrix(
                 if (!over1 && !under1 && !over2 && !under2) continue;
                 // Prefer not stacking a second duty in an occupied cell.
                 const stack = ((tb.data[f1]?.[d2] || 0) > 0 ? 1 : 0) + ((tb.data[f2]?.[d1] || 0) > 0 ? 1 : 0);
+                const cellBefore = cellCapPen(tb, f1) + cellCapPen(tb, f2);
                 applySwap(tb, f1, d1, f2, d2, 1);
                 const gain = v0 - bandViolation();
+                const cellAfter = cellCapPen(tb, f1) + cellCapPen(tb, f2);
                 const cost = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2) + stack * 10000;
                 applySwap(tb, f1, d1, f2, d2, -1);
+                if (cellAfter > cellBefore) continue;
                 if (gain > 0 && (!best || gain > best.gain || (gain === best.gain && cost < best.cost))) {
                   best = { tb, f1, d1, f2, d2, gain, cost };
                 }
@@ -3256,9 +3303,145 @@ export function autoAllocateDutyMatrix(
       if (!cyc) break;
     }
     };
+    // Hard cell-cap repair (balanced fill): while any date is empty for a
+    // flight in a duty, no date may hold 2 for that flight/duty. Same-table
+    // day swaps preserve quota + daily req. Priority: cell-cap above band,
+    // so accept the swap with the biggest cell gain, tie-break least band
+    // damage then lowest cost. 3-cycle fallback when no single swap helps.
+    const cellCapRepair = () => {
+      const totalCellPen = () => tables.reduce((s, tb) => s + flights.reduce((a, fl) => a + cellCapPen(tb, fl), 0), 0);
+      const bandViolation = () => flights.reduce((s, fl) => {
+        const lim = flightDailyLimits[fl];
+        if (!lim) return s;
+        return s + dailyFlightLoad[fl].reduce((a, v) => a + Math.max(0, v - lim.max) + Math.max(0, lim.min - v), 0);
+      }, 0);
+      const swap = (tb: WorkTable, f1: FlightName, d1: number, f2: FlightName, d2: number, dir: 1 | -1) => {
+        tb.data[f1][d1] -= dir; tb.data[f1][d2] += dir;
+        tb.data[f2][d2] -= dir; tb.data[f2][d1] += dir;
+        dailyFlightLoad[f1][d1] -= dir; dailyFlightLoad[f1][d2] += dir;
+        dailyFlightLoad[f2][d2] -= dir; dailyFlightLoad[f2][d1] += dir;
+      };
+      for (let round = 0; round < 40 && totalCellPen() > 0; round++) {
+        const pen0 = totalCellPen();
+        const band0 = bandViolation();
+        let best: { tb: WorkTable; f1: FlightName; d1: number; f2: FlightName; d2: number; gain: number; bandDelta: number; cost: number } | null = null;
+        for (const tb of tables) {
+          for (const f1 of flights) {
+            if (cellCapPen(tb, f1) === 0) continue;
+            const cap1 = Math.max(1, Math.ceil((tableTargets[tb.id]?.[f1] ?? 0) / numDays));
+            const min1 = Math.floor((tableTargets[tb.id]?.[f1] ?? 0) / numDays);
+            for (let d1 = 0; d1 < numDays; d1++) {
+              if ((tb.data[f1]?.[d1] || 0) <= cap1 && (tb.data[f1]?.[d1] || 0) <= min1) continue;
+              if ((tb.data[f1]?.[d1] || 0) === 0) continue;
+              for (const f2 of flights) {
+                if (f2 === f1) continue;
+                for (let d2 = 0; d2 < numDays; d2++) {
+                  if (d2 === d1 || (tb.data[f2]?.[d2] || 0) === 0) continue;
+                  // Destination must be an under-filled date for f1.
+                  if ((tb.data[f1]?.[d2] || 0) >= cap1 && (tb.data[f1]?.[d2] || 0) >= Math.max(min1, 1)) continue;
+                  const localPen0 = cellCapPen(tb, f1) + cellCapPen(tb, f2);
+                  swap(tb, f1, d1, f2, d2, 1);
+                  const gain = localPen0 - (cellCapPen(tb, f1) + cellCapPen(tb, f2));
+                  const bandDelta = bandViolation() - band0;
+                  const cost = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
+                  swap(tb, f1, d1, f2, d2, -1);
+                  if (gain > 0 && (!best || gain > best.gain || (gain === best.gain && (bandDelta < best.bandDelta || (bandDelta === best.bandDelta && cost < best.cost))))) {
+                    best = { tb, f1, d1, f2, d2, gain, bandDelta, cost };
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (best) { swap(best.tb, best.f1, best.d1, best.f2, best.d2, 1); continue; }
+        // 3-cycle fallback
+        let cyc: { tb: WorkTable; fs: FlightName[]; ds: number[] } | null = null;
+        outer2: for (const tb of tables) {
+          for (const f1 of flights) {
+            if (cellCapPen(tb, f1) === 0) continue;
+            const cap1 = Math.max(1, Math.ceil((tableTargets[tb.id]?.[f1] ?? 0) / numDays));
+            for (let d1 = 0; d1 < numDays; d1++) {
+              if ((tb.data[f1]?.[d1] || 0) <= cap1) continue;
+              for (const f2 of flights) {
+                if (f2 === f1) continue;
+                for (let d2 = 0; d2 < numDays; d2++) {
+                  if (d2 === d1 || (tb.data[f2]?.[d2] || 0) === 0 || (tb.data[f1]?.[d2] || 0) >= cap1) continue;
+                  for (const f3 of flights) {
+                    if (f3 === f1 || f3 === f2) continue;
+                    for (let d3 = 0; d3 < numDays; d3++) {
+                      if (d3 === d1 || d3 === d2 || (tb.data[f3]?.[d3] || 0) === 0) continue;
+                      swap(tb, f1, d1, f2, d2, 1);
+                      swap(tb, f2, d2, f3, d3, 1);
+                      const gain = pen0 - totalCellPen();
+                      if (gain > 0) { cyc = { tb, fs: [f1, f2, f3], ds: [d1, d2, d3] }; break outer2; }
+                      swap(tb, f2, d2, f3, d3, -1);
+                      swap(tb, f1, d1, f2, d2, -1);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (!cyc) break;
+      }
+    };
     bandRepair();
     reconcileExact();
-    bandRepair();
+    cellCapRepair();
+    // Forbidden-run repair that can never re-stack a cell: accept only
+    // swaps that reduce run penalty without increasing cell-cap penalty.
+    const runRepair = () => {
+      const runPenOf = (tb: WorkTable, fl: FlightName) => blockPen(tb, fl) - cellCapPen(tb, fl);
+      const totalRunPen = () => tables.reduce((s, tb) => s + flights.reduce((a, fl) => a + runPenOf(tb, fl), 0), 0);
+      const totalCellPen = () => tables.reduce((s, tb) => s + flights.reduce((a, fl) => a + cellCapPen(tb, fl), 0), 0);
+      const swap = (tb: WorkTable, f1: FlightName, d1: number, f2: FlightName, d2: number, dir: 1 | -1) => {
+        tb.data[f1][d1] -= dir; tb.data[f1][d2] += dir;
+        tb.data[f2][d2] -= dir; tb.data[f2][d1] += dir;
+        dailyFlightLoad[f1][d1] -= dir; dailyFlightLoad[f1][d2] += dir;
+        dailyFlightLoad[f2][d2] -= dir; dailyFlightLoad[f2][d1] += dir;
+      };
+      for (let round = 0; round < 20; round++) {
+        const run0 = totalRunPen();
+        if (run0 === 0) break;
+        const cell0 = totalCellPen();
+        let best: { tb: WorkTable; f1: FlightName; d1: number; f2: FlightName; d2: number; gain: number; cost: number } | null = null;
+        for (const tb of tables) {
+          for (const f1 of flights) {
+            if (runPenOf(tb, f1) === 0) continue;
+            for (let d1 = 0; d1 < numDays; d1++) {
+              if ((tb.data[f1]?.[d1] || 0) === 0) continue;
+              const inRun = (d1 > 0 && (tb.data[f1]?.[d1 - 1] || 0) > 0) || (d1 + 1 < numDays && (tb.data[f1]?.[d1 + 1] || 0) > 0);
+              setModeForTable(tb.id);
+              if (pkgSize === 0 && !inRun) continue;
+              for (const f2 of flights) {
+                if (f2 === f1) continue;
+                for (let d2 = 0; d2 < numDays; d2++) {
+                  if (d2 === d1 || (tb.data[f2]?.[d2] || 0) === 0) continue;
+                  const localRun0 = runPenOf(tb, f1) + runPenOf(tb, f2);
+                  const localCell0 = cellCapPen(tb, f1) + cellCapPen(tb, f2);
+                  swap(tb, f1, d1, f2, d2, 1);
+                  const gain = localRun0 - (runPenOf(tb, f1) + runPenOf(tb, f2));
+                  const cellDelta = (cellCapPen(tb, f1) + cellCapPen(tb, f2)) - localCell0;
+                  const cost = loadCost(f1) + loadCost(f2);
+                  swap(tb, f1, d1, f2, d2, -1);
+                  if (gain > 0 && cellDelta <= 0 && (!best || gain > best.gain || (gain === best.gain && cost < best.cost))) {
+                    best = { tb, f1, d1, f2, d2, gain, cost };
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (!best) break;
+        swap(best.tb, best.f1, best.d1, best.f2, best.d2, 1);
+      }
+    };
+    for (let cycle = 0; cycle < 2; cycle++) {
+      runRepair();
+      bandRepair();
+      cellCapRepair();
+    }
 
   }
 
