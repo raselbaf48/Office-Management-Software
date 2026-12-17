@@ -2828,6 +2828,76 @@ export function autoAllocateDutyMatrix(
     }
   }
 
+  // Step 9: Final daily-balance repair across ALL duties — a flight's daily total
+  // must stay within its (base, base+1) band; no day at 4 while another sits at 2.
+  // Cross-flight day swaps inside one duty preserve every flight's total in that
+  // duty and the duty's daily requirement.
+  {
+    const tables = newMatrix.filter((tb) => !tb.isDisabled && !isStaticDailyUniformDuty(tb) && (!onlyTableId || tb.id === onlyTableId));
+    const idealOf = (fl: FlightName) => (flightPeriodTotals[fl] || 0) / numDays;
+    const blockPen = (tb: WorkTable, fl: FlightName) => {
+      setModeForTable(tb.id);
+      let pen = 0;
+      let run = 0;
+      const arr = tb.data[fl] || [];
+      for (let d = 0; d <= numDays; d++) {
+        if (d < numDays && arr[d] > 0) { run++; continue; }
+        if (run > 0) {
+          if (pkgSize > 0 && run !== pkgSize) pen += 0.75;
+          if (pkgSize === 0 && run > 1) pen += (run - 1) * 0.75;
+        }
+        run = 0;
+      }
+      return pen;
+    };
+    const loadCost = (fl: FlightName) => {
+      let c = 0;
+      for (let d = 0; d < numDays; d++) c += Math.pow(dailyFlightLoad[fl][d] - idealOf(fl), 2) * 4;
+      // low-total flights: keep gap days (no consecutive duty days)
+      if ((flightPeriodTotals[fl] || 0) <= Math.ceil(numDays / 2)) {
+        for (let d = 0; d + 1 < numDays; d++) {
+          if (dailyFlightLoad[fl][d] > 0 && dailyFlightLoad[fl][d + 1] > 0) c += 3;
+        }
+      }
+      return c;
+    };
+    for (let iter = 0; iter < 300; iter++) {
+      let best: { tb: WorkTable; f1: FlightName; f2: FlightName; d1: number; d2: number; gain: number } | null = null;
+      for (const tb of tables) {
+        for (const f1 of flights) {
+          for (const f2 of flights) {
+            if (f1 === f2) continue;
+            const baseCost = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2);
+            for (let d1 = 0; d1 < numDays; d1++) {
+              if ((tb.data[f1]?.[d1] || 0) === 0) continue;
+              // only move out of an over-ideal day
+              if (dailyFlightLoad[f1][d1] < Math.ceil(idealOf(f1))) continue;
+              for (let d2 = 0; d2 < numDays; d2++) {
+                if (d2 === d1 || (tb.data[f2]?.[d2] || 0) === 0) continue;
+                if ((tb.data[f1]?.[d2] || 0) > 0 || (tb.data[f2]?.[d1] || 0) > 0) continue;
+                tb.data[f1][d1] -= 1; tb.data[f1][d2] += 1;
+                tb.data[f2][d2] -= 1; tb.data[f2][d1] += 1;
+                dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1;
+                dailyFlightLoad[f2][d2] -= 1; dailyFlightLoad[f2][d1] += 1;
+                const gain = baseCost - (loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2));
+                tb.data[f1][d1] += 1; tb.data[f1][d2] -= 1;
+                tb.data[f2][d2] += 1; tb.data[f2][d1] -= 1;
+                dailyFlightLoad[f1][d1] += 1; dailyFlightLoad[f1][d2] -= 1;
+                dailyFlightLoad[f2][d2] += 1; dailyFlightLoad[f2][d1] -= 1;
+                if (gain > 0.01 && (!best || gain > best.gain)) best = { tb, f1, f2, d1, d2, gain };
+              }
+            }
+          }
+        }
+      }
+      if (!best) break;
+      best.tb.data[best.f1][best.d1] -= 1; best.tb.data[best.f1][best.d2] += 1;
+      best.tb.data[best.f2][best.d2] -= 1; best.tb.data[best.f2][best.d1] += 1;
+      dailyFlightLoad[best.f1][best.d1] -= 1; dailyFlightLoad[best.f1][best.d2] += 1;
+      dailyFlightLoad[best.f2][best.d2] -= 1; dailyFlightLoad[best.f2][best.d1] += 1;
+    }
+  }
+
   // Map virtual indices back onto 31-day matrix data (preserving days outside active week in Weekly mode)
   if (isWeekly) {
     return newMatrix.map((workTable, idx) => {
