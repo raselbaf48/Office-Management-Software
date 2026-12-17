@@ -271,6 +271,7 @@ export interface AutoAllocateOptions {
   flightKeys?: FlightName[];
   offDayIndices?: number[]; // positions in the allocation period that are weekly/govt off days
   onlyTableId?: string; // allocate only this duty; all other duties stay exactly as they are
+  modeByTableId?: Record<string, AllocationMode>; // per-duty mode override; rest use overall mode
 }
 
 export function autoAllocateDutyMatrix(
@@ -279,8 +280,15 @@ export function autoAllocateDutyMatrix(
   mode: AllocationMode = 'SINGLE',
   options?: AutoAllocateOptions
 ): DutyRatioTable[] {
-  const pkgSize = mode === 'PACKAGE2' ? 2 : mode === 'PACKAGE3' ? 3 : 0;
-  const isPackage = mode !== 'SINGLE';
+  const modeForTable = (tableId?: string): AllocationMode =>
+    (tableId && options?.modeByTableId?.[tableId]) || mode;
+  let pkgSize = mode === 'PACKAGE2' ? 2 : mode === 'PACKAGE3' ? 3 : 0;
+  let isPackage = mode !== 'SINGLE';
+  const setModeForTable = (tableId?: string) => {
+    const m = modeForTable(tableId);
+    pkgSize = m === 'PACKAGE2' ? 2 : m === 'PACKAGE3' ? 3 : m === 'PACKAGE' ? 0 : 0;
+    isPackage = m !== 'SINGLE';
+  };
   const isWeekly = options?.periodMode === 'WEEKLY' && Array.isArray(options?.dayIndices) && options!.dayIndices!.length > 0;
   const activeDayIndices = isWeekly
     ? options!.dayIndices!
@@ -602,7 +610,8 @@ export function autoAllocateDutyMatrix(
     return { maxOnStreak, maxOffStreak, gaps };
   }
 
-  function evalFlightStreakCost(arr: number[], rawTarget: number): number {
+  function evalFlightStreakCost(arr: number[], rawTarget: number, tableId?: string): number {
+    if (tableId) setModeForTable(tableId);
     const actualSum = arr.reduce((a, b) => a + (b > 0 ? 1 : 0), 0);
     const target = actualSum > 0 ? actualSum : rawTarget;
     if (target <= 0 || target >= numDays) return 0;
@@ -760,6 +769,7 @@ export function autoAllocateDutyMatrix(
     .sort((a, b) => (b.totalRequiredDaily || 1) - (a.totalRequiredDaily || 1));
 
   openDuties.forEach((table) => {
+    setModeForTable(table.id);
     const origTable = matrix.find((x) => x.id === table.id) || (table as unknown as DutyRatioTable);
     const isSecurity = table.id === 'security_duty';
     const elig = getEligibleForTable(table);
@@ -887,7 +897,7 @@ export function autoAllocateDutyMatrix(
           if (x.today >= x.maxAllowedToday) return false;
           if (dynamicTotalRem > 0 && x.rem <= 0) return false;
 
-          if (mode === 'SINGLE') {
+          if (!isPackage) {
             if (x.onStreak >= x.maxOnStreak && x.rem < x.daysLeft && dynamicTotalRem > x.rem) return false;
             const xLim = flightDailyLimits[x.fl];
             if (x.load >= xLim.max) {
@@ -1059,7 +1069,7 @@ export function autoAllocateDutyMatrix(
           if (a.crossAdj !== b.crossAdj) return a.crossAdj - b.crossAdj;
 
           // Individual duty: never pile onto a day already at/over the flight's daily cap
-          if (onlyTableId) {
+          {
             const aOver = a.load >= flightDailyLimits[a.fl].max ? 1 : 0;
             const bOver = b.load >= flightDailyLimits[b.fl].max ? 1 : 0;
             if (aOver !== bOver && a.onStreak === 0 && b.onStreak === 0) return aOver - bOver;
@@ -1093,7 +1103,7 @@ export function autoAllocateDutyMatrix(
             }
           }
 
-          if (mode === 'SINGLE') {
+          if (!isPackage) {
             // In SINGLE mode, rest gap comes BEFORE micro daily-load tiebreakers when target <= ceil(numDays/2)
             const aNeedRest = a.target <= noConsecCutoff && a.onStreak >= 1 ? 1 : 0;
             const bNeedRest = b.target <= noConsecCutoff && b.onStreak >= 1 ? 1 : 0;
@@ -1133,7 +1143,7 @@ export function autoAllocateDutyMatrix(
 
           if (a.load !== b.load) return a.load - b.load;
 
-          if (mode === 'SINGLE') {
+          if (!isPackage) {
             const aRest = a.onStreak === 0 ? 1 : 0;
             const bRest = b.onStreak === 0 ? 1 : 0;
             if (aRest !== bRest) return bRest - aRest;
@@ -1224,8 +1234,8 @@ export function autoAllocateDutyMatrix(
                 }
 
                 const streakBefore =
-                  evalFlightStreakCost(table.data[f1], target1) +
-                  evalFlightStreakCost(table.data[f2], target2);
+                  evalFlightStreakCost(table.data[f1], target1, table.id) +
+                  evalFlightStreakCost(table.data[f2], target2, table.id);
 
                 const heavyCostBefore = isTableHeavy
                   ? evalHeavyDutyCost(dailyFlightHeavyLoad[f1][d1], flightHeavyDailyLimits[f1]) +
@@ -1259,8 +1269,8 @@ export function autoAllocateDutyMatrix(
                 }
 
                 const streakAfter =
-                  evalFlightStreakCost(table.data[f1], target1) +
-                  evalFlightStreakCost(table.data[f2], target2);
+                  evalFlightStreakCost(table.data[f1], target1, table.id) +
+                  evalFlightStreakCost(table.data[f2], target2, table.id);
 
                 const heavyCostAfter = isTableHeavy
                   ? evalHeavyDutyCost(dailyFlightHeavyLoad[f1][d1], flightHeavyDailyLimits[f1]) +
@@ -1314,7 +1324,7 @@ export function autoAllocateDutyMatrix(
 
     runIntraTableOptimizer(false);
     // Run slack repair pass if any flight still has high streak violation
-    const hasHighStreakPenalty = elig.some((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0) >= 40000);
+    const hasHighStreakPenalty = elig.some((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id) >= 40000);
     if (hasHighStreakPenalty) {
       runIntraTableOptimizer(true);
     }
@@ -1356,12 +1366,13 @@ export function autoAllocateDutyMatrix(
 
   // Helper to check whether a table swap between (fl, dOut->dIn) and (f2, dIn->dOut) preserves or worsens streak cost
   const computeSwapStreakDelta = (t: WorkTable, fl: string, f2: string, dOut: number, dIn: number): number => {
+    setModeForTable(t.id);
     const tgt1 = tableTargets[t.id]?.[fl] ?? 0;
     const tgt2 = tableTargets[t.id]?.[f2] ?? 0;
-    const before = evalFlightStreakCost(t.data[fl], tgt1) + evalFlightStreakCost(t.data[f2], tgt2);
+    const before = evalFlightStreakCost(t.data[fl], tgt1, t.id) + evalFlightStreakCost(t.data[f2], tgt2, t.id);
     t.data[fl][dOut] -= 1; t.data[fl][dIn] += 1;
     t.data[f2][dIn] -= 1; t.data[f2][dOut] += 1;
-    const after = evalFlightStreakCost(t.data[fl], tgt1) + evalFlightStreakCost(t.data[f2], tgt2);
+    const after = evalFlightStreakCost(t.data[fl], tgt1, t.id) + evalFlightStreakCost(t.data[f2], tgt2, t.id);
     t.data[fl][dOut] += 1; t.data[fl][dIn] -= 1;
     t.data[f2][dIn] += 1; t.data[f2][dOut] -= 1;
     return after - before;
@@ -1572,16 +1583,16 @@ export function autoAllocateDutyMatrix(
                         if (dailyFlightHeavyLoad[fB][dMid] - 1 < flightHeavyDailyLimits[fB].min) continue;
                       }
                       const before =
-                        evalFlightStreakCost(t.data[fl], tableTargets[t.id]?.[fl] ?? 0) +
-                        evalFlightStreakCost(t.data[fA], tableTargets[t.id]?.[fA] ?? 0) +
-                        evalFlightStreakCost(t.data[fB], tableTargets[t.id]?.[fB] ?? 0);
+                        evalFlightStreakCost(t.data[fl], tableTargets[t.id]?.[fl] ?? 0, t.id) +
+                        evalFlightStreakCost(t.data[fA], tableTargets[t.id]?.[fA] ?? 0, t.id) +
+                        evalFlightStreakCost(t.data[fB], tableTargets[t.id]?.[fB] ?? 0, t.id);
                       t.data[fl][dHigh] -= 1; t.data[fl][dLow] += 1;
                       t.data[fA][dLow] -= 1; t.data[fA][dMid] += 1;
                       t.data[fB][dMid] -= 1; t.data[fB][dHigh] += 1;
                       const after =
-                        evalFlightStreakCost(t.data[fl], tableTargets[t.id]?.[fl] ?? 0) +
-                        evalFlightStreakCost(t.data[fA], tableTargets[t.id]?.[fA] ?? 0) +
-                        evalFlightStreakCost(t.data[fB], tableTargets[t.id]?.[fB] ?? 0);
+                        evalFlightStreakCost(t.data[fl], tableTargets[t.id]?.[fl] ?? 0, t.id) +
+                        evalFlightStreakCost(t.data[fA], tableTargets[t.id]?.[fA] ?? 0, t.id) +
+                        evalFlightStreakCost(t.data[fB], tableTargets[t.id]?.[fB] ?? 0, t.id);
                       t.data[fl][dHigh] += 1; t.data[fl][dLow] -= 1;
                       t.data[fA][dLow] += 1; t.data[fA][dMid] -= 1;
                       t.data[fB][dMid] += 1; t.data[fB][dHigh] -= 1;
@@ -1816,6 +1827,7 @@ export function autoAllocateDutyMatrix(
 
     // 7A: Single-table 2-opt within strict dailyFlightLimits & dailyFlightHeavyLimits
     activeOpenTables.forEach((table) => {
+      setModeForTable(table.id);
       const elig = getEligibleForTable(table);
       const q = tableTargets[table.id] || {};
       const isTableHeavy = isHeavyDuty(table.id, table.title);
@@ -1849,8 +1861,8 @@ export function autoAllocateDutyMatrix(
                 }
 
                 const streakBefore =
-                  evalFlightStreakCost(table.data[f1], target1) +
-                  evalFlightStreakCost(table.data[f2], target2);
+                  evalFlightStreakCost(table.data[f1], target1, table.id) +
+                  evalFlightStreakCost(table.data[f2], target2, table.id);
                 const costBefore =
                   streakBefore +
                   evalFlightTimelineCost(table.data[f1], target1) +
@@ -1860,8 +1872,8 @@ export function autoAllocateDutyMatrix(
                 table.data[f2][d2] -= 1; table.data[f2][d1] += 1;
 
                 const streakAfter =
-                  evalFlightStreakCost(table.data[f1], target1) +
-                  evalFlightStreakCost(table.data[f2], target2);
+                  evalFlightStreakCost(table.data[f1], target1, table.id) +
+                  evalFlightStreakCost(table.data[f2], target2, table.id);
                 const costAfter =
                   streakAfter +
                   evalFlightTimelineCost(table.data[f1], target1) +
@@ -1904,7 +1916,7 @@ export function autoAllocateDutyMatrix(
         const t1Heavy = isHeavyDuty(t1.id, t1.title);
 
         // Only spend work on tables/flights that still have room for streak improvement
-        const flightsWithPenalty = elig1.filter((fl) => evalFlightStreakCost(t1.data[fl], q1[fl] || 0) > 0);
+        const flightsWithPenalty = elig1.filter((fl) => evalFlightStreakCost(t1.data[fl], q1[fl] || 0, t1.id) > 0);
         if (flightsWithPenalty.length === 0) continue;
 
         for (const f1 of flightsWithPenalty) {
@@ -1996,7 +2008,7 @@ export function autoAllocateDutyMatrix(
       const isTableHeavy = isHeavyDuty(table.id, table.title);
 
       for (let iter = 0; iter < 200; iter++) {
-        const badFlights = elig.filter((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0) >= 40000);
+        const badFlights = elig.filter((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id) >= 40000);
         if (badFlights.length === 0) break;
 
         let cycleApplied = false;
@@ -2043,18 +2055,18 @@ export function autoAllocateDutyMatrix(
                     }
 
                     const sBefore =
-                      evalFlightStreakCost(table.data[f1], target1) +
-                      evalFlightStreakCost(table.data[f2], target2) +
-                      evalFlightStreakCost(table.data[f3], target3);
+                      evalFlightStreakCost(table.data[f1], target1, table.id) +
+                      evalFlightStreakCost(table.data[f2], target2, table.id) +
+                      evalFlightStreakCost(table.data[f3], target3, table.id);
 
                     table.data[f1][d1] -= 1; table.data[f1][d2] += 1;
                     table.data[f2][d2] -= 1; table.data[f2][d3] += 1;
                     table.data[f3][d3] -= 1; table.data[f3][d1] += 1;
 
                     const sAfter =
-                      evalFlightStreakCost(table.data[f1], target1) +
-                      evalFlightStreakCost(table.data[f2], target2) +
-                      evalFlightStreakCost(table.data[f3], target3);
+                      evalFlightStreakCost(table.data[f1], target1, table.id) +
+                      evalFlightStreakCost(table.data[f2], target2, table.id) +
+                      evalFlightStreakCost(table.data[f3], target3, table.id);
 
                     if (sAfter + 10000 < sBefore) {
                       dailyFlightLoad[f1][d1] -= 1; dailyFlightLoad[f1][d2] += 1;
@@ -2259,7 +2271,7 @@ export function autoAllocateDutyMatrix(
     };
 
     const restoreState = (snap: ReturnType<typeof snapshotState>) => {
-      activeOpenTables.forEach((tb, idx) => {
+      activeOpenTables.forEach((tb, idx) => { setModeForTable(tb.id);
         flights.forEach((fl) => { tb.data[fl] = snap.snapTables[idx][fl]; });
       });
       flights.forEach((fl) => {
@@ -2277,7 +2289,7 @@ export function autoAllocateDutyMatrix(
         const elig1 = getEligibleForTable(t1);
         const q1 = tableTargets[t1.id] || {};
         const t1Heavy = isHeavyDuty(t1.id, t1.title);
-        const badFlights = elig1.filter((fl) => evalFlightStreakCost(t1.data[fl], q1[fl] || 0) >= 40000);
+        const badFlights = elig1.filter((fl) => evalFlightStreakCost(t1.data[fl], q1[fl] || 0, t1.id) >= 40000);
         if (badFlights.length === 0) continue;
 
         for (const f1 of badFlights) {
@@ -2342,7 +2354,7 @@ export function autoAllocateDutyMatrix(
         if (elig.length < 3) continue;
         const q = tableTargets[table.id] || {};
         const isTableHeavy = isHeavyDuty(table.id, table.title);
-        const badFlights = elig.filter((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0) >= 40000);
+        const badFlights = elig.filter((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id) >= 40000);
         if (badFlights.length === 0) continue;
 
         let eRebalanceTries = 0;
@@ -2377,18 +2389,18 @@ export function autoAllocateDutyMatrix(
                     if (table.data[f2][d3] + 1 > maxF2) continue;
 
                     const sBefore =
-                      evalFlightStreakCost(table.data[f1], target1) +
-                      evalFlightStreakCost(table.data[f2], target2) +
-                      evalFlightStreakCost(table.data[f3], target3);
+                      evalFlightStreakCost(table.data[f1], target1, table.id) +
+                      evalFlightStreakCost(table.data[f2], target2, table.id) +
+                      evalFlightStreakCost(table.data[f3], target3, table.id);
 
                     table.data[f1][d1] -= 1; table.data[f1][d2] += 1;
                     table.data[f2][d2] -= 1; table.data[f2][d3] += 1;
                     table.data[f3][d3] -= 1; table.data[f3][d1] += 1;
 
                     const sAfter =
-                      evalFlightStreakCost(table.data[f1], target1) +
-                      evalFlightStreakCost(table.data[f2], target2) +
-                      evalFlightStreakCost(table.data[f3], target3);
+                      evalFlightStreakCost(table.data[f1], target1, table.id) +
+                      evalFlightStreakCost(table.data[f2], target2, table.id) +
+                      evalFlightStreakCost(table.data[f3], target3, table.id);
 
                     if (sAfter + 40000 <= sBefore && eRebalanceTries < 40) {
                       eRebalanceTries++;
@@ -2451,7 +2463,7 @@ export function autoAllocateDutyMatrix(
           const elig = getEligibleForTable(table);
           const q = tableTargets[table.id] || {};
           const isTableHeavy = isHeavyDuty(table.id, table.title);
-          const badFlights = elig.filter((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0) >= 40000);
+          const badFlights = elig.filter((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id) >= 40000);
           if (badFlights.length === 0) continue;
 
           for (const f1 of badFlights) {
@@ -2473,8 +2485,8 @@ export function autoAllocateDutyMatrix(
                   if (table.data[f2][dA] + 1 > maxF2 || table.data[f2][dA + 1] + 1 > maxF2) continue;
 
                   const sBefore =
-                    evalFlightStreakCost(table.data[f1], target1) +
-                    evalFlightStreakCost(table.data[f2], target2);
+                    evalFlightStreakCost(table.data[f1], target1, table.id) +
+                    evalFlightStreakCost(table.data[f2], target2, table.id);
 
                   table.data[f1][dA] -= 1; table.data[f1][dA + 1] -= 1;
                   table.data[f1][dB] += 1; table.data[f1][dB + 1] += 1;
@@ -2482,8 +2494,8 @@ export function autoAllocateDutyMatrix(
                   table.data[f2][dA] += 1; table.data[f2][dA + 1] += 1;
 
                   const sAfter =
-                    evalFlightStreakCost(table.data[f1], target1) +
-                    evalFlightStreakCost(table.data[f2], target2);
+                    evalFlightStreakCost(table.data[f1], target1, table.id) +
+                    evalFlightStreakCost(table.data[f2], target2, table.id);
 
                   table.data[f1][dA] += 1; table.data[f1][dA + 1] += 1;
                   table.data[f1][dB] -= 1; table.data[f1][dB + 1] -= 1;
@@ -2541,11 +2553,11 @@ export function autoAllocateDutyMatrix(
         if (elig.length < 2) continue;
         const q = tableTargets[table.id] || {};
         const isTableHeavy = isHeavyDuty(table.id, table.title);
-        const badFlights = elig.filter((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0) >= 40000);
+        const badFlights = elig.filter((fl) => evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id) >= 40000);
         if (badFlights.length === 0) continue;
 
         let rebalanceTries = 0;
-        const origTotal = elig.reduce((sum, fl) => sum + evalFlightStreakCost(table.data[fl], q[fl] || 0), 0);
+        const origTotal = elig.reduce((sum, fl) => sum + evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id), 0);
 
         for (const f1 of badFlights) {
           const t1 = q[f1] || 0;
@@ -2575,14 +2587,14 @@ export function autoAllocateDutyMatrix(
                 const maxF2 = Math.max(1, Math.ceil(t2 / numDays));
                 if (table.data[f2][d1] + 1 > maxF2) continue;
 
-                const s1Before = evalFlightStreakCost(table.data[f1], t1);
+                const s1Before = evalFlightStreakCost(table.data[f1], t1, table.id);
                 table.data[f1][d1] -= 1; table.data[f1][d2] += 1;
                 table.data[f2][d2] -= 1; table.data[f2][d1] += 1;
-                const s1After = evalFlightStreakCost(table.data[f1], t1);
+                const s1After = evalFlightStreakCost(table.data[f1], t1, table.id);
 
                 if (s1After < s1Before) {
                   let foundSecond = false;
-                  const f2CostAfterSwap1 = evalFlightStreakCost(table.data[f2], t2);
+                  const f2CostAfterSwap1 = evalFlightStreakCost(table.data[f2], t2, table.id);
                   if (f2CostAfterSwap1 >= 40000) {
                     const dACands: number[] = [];
                     for (let d = 0; d < numDays; d++) {
@@ -2611,7 +2623,7 @@ export function autoAllocateDutyMatrix(
                           table.data[f2][dA] -= 1; table.data[f2][dB] += 1;
                           table.data[f3][dB] -= 1; table.data[f3][dA] += 1;
 
-                          const newTotal = elig.reduce((sum, fl) => sum + evalFlightStreakCost(table.data[fl], q[fl] || 0), 0);
+                          const newTotal = elig.reduce((sum, fl) => sum + evalFlightStreakCost(table.data[fl], q[fl] || 0, table.id), 0);
 
                           if (newTotal + 40000 <= origTotal && rebalanceTries < 25) {
                             rebalanceTries++;

@@ -493,6 +493,19 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
     mode: 'Single',
     desc: 'Duties distributed with optimal gaps',
   });
+  // Combined selection system: overall mode applies to all duties;
+  // an individual duty selection overrides only that duty.
+  const [overallAllocMode, setOverallAllocMode] = useState<AllocationMode>(() => {
+    try { return (JSON.parse(localStorage.getItem('baf_duty_alloc_modes_v1') || '{}').overall as AllocationMode) || 'SINGLE'; } catch { return 'SINGLE'; }
+  });
+  const [dutyAllocOverrides, setDutyAllocOverrides] = useState<Record<string, AllocationMode>>(() => {
+    try { return JSON.parse(localStorage.getItem('baf_duty_alloc_modes_v1') || '{}').overrides || {}; } catch { return {}; }
+  });
+  const persistAllocModes = (overall: AllocationMode, overrides: Record<string, AllocationMode>) => {
+    try { localStorage.setItem('baf_duty_alloc_modes_v1', JSON.stringify({ overall, overrides })); } catch { /* ignore */ }
+  };
+  const allocModeLabel = (m: AllocationMode) =>
+    m === 'PACKAGE2' ? '02 x Package' : m === 'PACKAGE3' ? '03 x Package' : '01 x Single Duty';
 
   const handleTriggerAutoAllocate = (allocMode: AllocationMode = 'SINGLE') => {
     const activeManpower = draftManpower || DEFAULT_MANPOWER;
@@ -506,6 +519,8 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
         });
       });
     }
+    setOverallAllocMode(allocMode);
+    persistAllocModes(allocMode, dutyAllocOverrides);
     const allocatedMatrix = autoAllocateDutyMatrix(matrix, activeManpower, allocMode, {
       periodMode: ratioPeriodMode,
       dayIndices: ratioPeriodMode === 'WEEKLY' ? activeColumns.map(c => c.dayIdx) : undefined,
@@ -513,6 +528,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
       weeklyTargetsByTable: ratioPeriodMode === 'WEEKLY' ? weeklyTargetsByTable : undefined,
       flightKeys: flights,
       offDayIndices: activeColumns.map((c, i) => (c.isOffDay ? i : -1)).filter((i) => i >= 0),
+      modeByTableId: dutyAllocOverrides,
     });
     handleRatioCalculated(allocatedMatrix);
     const periodPrefix = ratioPeriodMode === 'WEEKLY'
@@ -541,23 +557,23 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
         });
       });
     }
-    const allocatedMatrix = autoAllocateDutyMatrix(matrix, activeManpower, allocMode, {
+    const overrides = { ...dutyAllocOverrides, [tableId]: allocMode };
+    setDutyAllocOverrides(overrides);
+    persistAllocModes(overallAllocMode, overrides);
+    const allocatedMatrix = autoAllocateDutyMatrix(matrix, activeManpower, overallAllocMode, {
       periodMode: ratioPeriodMode,
       dayIndices: ratioPeriodMode === 'WEEKLY' ? activeColumns.map(c => c.dayIdx) : undefined,
       weekRangeKey: weekRangeKey || undefined,
       weeklyTargetsByTable: ratioPeriodMode === 'WEEKLY' ? weeklyTargetsByTable : undefined,
       flightKeys: flights,
       offDayIndices: activeColumns.map((c, i) => (c.isOffDay ? i : -1)).filter((i) => i >= 0),
-      onlyTableId: tableId,
+      modeByTableId: overrides,
     });
-    const allocatedTable = allocatedMatrix.find((tb) => tb.id === tableId);
-    if (!allocatedTable) return;
-    const merged = matrix.map((tb) => (tb.id === tableId ? allocatedTable : tb));
-    handleRatioCalculated(merged);
+    handleRatioCalculated(allocatedMatrix);
     const dutyTitle = matrix.find((tb) => tb.id === tableId)?.title || '';
     setAllocatedModeInfo({
       mode: `${dutyTitle} • ${allocMode === 'PACKAGE2' ? '02 x Package' : allocMode === 'PACKAGE3' ? '03 x Package' : '01 x Single Duty'}`,
-      desc: 'শুধু এই ডিউটি Auto Allocate হয়েছে। Click Save to apply.',
+desc: `সব ডিউটি ${allocModeLabel(overallAllocMode)}, শুধু এই ডিউটি ${allocModeLabel(allocMode)} — আবার Auto Allocate হয়েছে। Click Save to apply.`,
     });
     setGearTableId(null);
     setAutoAllocateToast(true);
