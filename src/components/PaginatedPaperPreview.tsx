@@ -60,11 +60,22 @@ function pruneClonedPageSlice(
 
   const pruneTableElement = (origTbl: HTMLTableElement, cloneTbl: HTMLTableElement) => {
     const isSyncedActiveTbl = activeTableElement !== null && origTbl === activeTableElement;
+    // Pair sections by TAG, never by child index: the cloned body table gets a
+    // synced <colgroup> inserted before pruning, which shifts every index by
+    // one. Index pairing then matched orig THEAD->clone COLGROUP (deleting the
+    // colgroup) and orig TBODY->clone THEAD, so no body row was ever pruned
+    // and page 2 repeated the table from Ser 1.
+    const cloneByTag = new Map<string, HTMLElement[]>();
+    Array.from(cloneTbl.children).forEach((child) => {
+      const list = cloneByTag.get(child.tagName) || [];
+      list.push(child as HTMLElement);
+      cloneByTag.set(child.tagName, list);
+    });
     const pairs: Array<[HTMLElement, HTMLElement]> = [];
-    const len = Math.min(origTbl.children.length, cloneTbl.children.length);
-    for (let i = 0; i < len; i++) {
-      pairs.push([origTbl.children[i] as HTMLElement, cloneTbl.children[i] as HTMLElement]);
-    }
+    Array.from(origTbl.children).forEach((origChild) => {
+      const match = cloneByTag.get(origChild.tagName)?.shift();
+      if (match) pairs.push([origChild as HTMLElement, match]);
+    });
 
     for (const [origSec, cloneSec] of pairs) {
       const secTag = origSec.tagName;
@@ -253,15 +264,18 @@ function buildSyncedRepeatedThead(
     }
   }
 
+  // Exact px width/offset of the original table: 100% here spans the full
+  // content stack, while the body table sits inside the source padding, so
+  // the repeated heading rendered wider than (and offset from) the body.
   const tblWrap = document.createElement('div');
-  tblWrap.style.width = '100%';
-  tblWrap.style.marginLeft = '0px';
+  tblWrap.style.width = `${tblWidth}px`;
+  tblWrap.style.marginLeft = `${tblLeftOffset}px`;
   tblWrap.style.overflow = 'visible';
 
   const clonedTbl = origTbl.cloneNode(false) as HTMLTableElement;
-  clonedTbl.style.width = '100%';
-  clonedTbl.style.minWidth = '100%';
-  clonedTbl.style.maxWidth = '100%';
+  clonedTbl.style.width = `${tblWidth}px`;
+  clonedTbl.style.minWidth = `${tblWidth}px`;
+  clonedTbl.style.maxWidth = `${tblWidth}px`;
   clonedTbl.style.tableLayout = 'fixed';
   clonedTbl.style.borderCollapse = 'collapse';
   clonedTbl.style.margin = '0';
@@ -605,9 +619,11 @@ export const PaginatedPaperPreview: React.FC<PaginatedPaperPreviewProps> = ({
             bodyColgroup.appendChild(col);
           }
           targetBodyTbl.insertBefore(bodyColgroup, targetBodyTbl.firstChild);
-          targetBodyTbl.style.width = '100%';
-          targetBodyTbl.style.minWidth = '100%';
-          targetBodyTbl.style.maxWidth = '100%';
+          // Same exact px width as the repeated thead table (not 100%, which
+          // resolves against a different containing block than the heading).
+          targetBodyTbl.style.width = `${syncedTableMeta.tblWidth}px`;
+          targetBodyTbl.style.minWidth = `${syncedTableMeta.tblWidth}px`;
+          targetBodyTbl.style.maxWidth = `${syncedTableMeta.tblWidth}px`;
           targetBodyTbl.style.tableLayout = 'fixed';
           targetBodyTbl.style.borderCollapse = 'collapse';
         }
