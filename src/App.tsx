@@ -3,10 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, Component, ReactNode } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, Component, ReactNode } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
-import { AnimatePresence, motion } from 'motion/react';
 import type { SidebarTab } from './components/Sidebar';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
@@ -66,41 +65,64 @@ import { AppUpdateModal } from './components/AppUpdateModal';
 import { FirebaseQuotaPopupModal } from './components/FirebaseQuotaPopupModal';
 import { ExportFeedbackPopup } from './components/ExportFeedbackPopup';
 
-const NominalRoll = React.lazy(() => import('./components/NominalRoll').then((m) => ({ default: m.NominalRoll })));
-const FlightsMiniView = React.lazy(() => import('./components/FlightsMiniView').then((m) => ({ default: m.FlightsMiniView })));
-const LeaveRegisterView = React.lazy(() => import('./components/LeaveRegisterView').then((m) => ({ default: m.LeaveRegisterView })));
-const TdyRegisterView = React.lazy(() => import('./components/TdyRegisterView').then((m) => ({ default: m.TdyRegisterView })));
-const DeploymentRegisterView = React.lazy(() => import('./components/DeploymentRegisterView').then((m) => ({ default: m.DeploymentRegisterView })));
-const IdaCenterDutyView = React.lazy(() => import('./components/IdaCenterDutyView').then((m) => ({ default: m.IdaCenterDutyView })));
-const MonthlyDutyRegister = React.lazy(() => import('./components/MonthlyDutyRegister').then((m) => ({ default: m.MonthlyDutyRegister })));
-const DutyRosterPeriodView = React.lazy(() => import('./components/DutyRosterPeriodView').then((m) => ({ default: m.DutyRosterPeriodView })));
-const DutyRatioMatrixView = React.lazy(() => import('./components/DutyRatioMatrixViewV2').then((m) => ({ default: m.DutyRatioMatrixView })));
-const DutyAnalytics = React.lazy(() => import('./components/DutyAnalytics').then((m) => ({ default: m.DutyAnalytics })));
-const DutyConflictMonitor = React.lazy(() => import('./components/DutyConflictMonitor').then((m) => ({ default: m.DutyConflictMonitor })));
-const AirmanProfileModal = React.lazy(() => import('./components/AirmanProfileModal').then((m) => ({ default: m.AirmanProfileModal })));
-const AddEditAirmanModal = React.lazy(() => import('./components/AddEditAirmanModal').then((m) => ({ default: m.AddEditAirmanModal })));
-const PdfDutyImportModal = React.lazy(() => import('./components/PdfDutyImportModal').then((m) => ({ default: m.PdfDutyImportModal })));
-const SettingsModal = React.lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
-const AdminPasscodeModal = React.lazy(() => import('./components/AdminPasscodeModal').then((m) => ({ default: m.AdminPasscodeModal })));
-const StandaloneBackupPage = React.lazy(() => import('./components/StandaloneBackupPage').then((m) => ({ default: m.StandaloneBackupPage })));
-const DownloadsView = React.lazy(() => import('./components/DownloadsView').then((m) => ({ default: m.DownloadsView })));
+const loadNominalRoll = () => import('./components/NominalRoll').then((m) => ({ default: m.NominalRoll }));
+const loadFlightsMiniView = () => import('./components/FlightsMiniView').then((m) => ({ default: m.FlightsMiniView }));
+const loadLeaveRegisterView = () => import('./components/LeaveRegisterView').then((m) => ({ default: m.LeaveRegisterView }));
+const loadTdyRegisterView = () => import('./components/TdyRegisterView').then((m) => ({ default: m.TdyRegisterView }));
+const loadDeploymentRegisterView = () => import('./components/DeploymentRegisterView').then((m) => ({ default: m.DeploymentRegisterView }));
+const loadIdaCenterDutyView = () => import('./components/IdaCenterDutyView').then((m) => ({ default: m.IdaCenterDutyView }));
+const loadMonthlyDutyRegister = () => import('./components/MonthlyDutyRegister').then((m) => ({ default: m.MonthlyDutyRegister }));
+const loadDutyRosterPeriodView = () => import('./components/DutyRosterPeriodView').then((m) => ({ default: m.DutyRosterPeriodView }));
+const loadDutyRatioMatrixView = () => import('./components/DutyRatioMatrixViewV2').then((m) => ({ default: m.DutyRatioMatrixView }));
+const loadDutyAnalytics = () => import('./components/DutyAnalytics').then((m) => ({ default: m.DutyAnalytics }));
+const loadDutyConflictMonitor = () => import('./components/DutyConflictMonitor').then((m) => ({ default: m.DutyConflictMonitor }));
+const loadAirmanProfileModal = () => import('./components/AirmanProfileModal').then((m) => ({ default: m.AirmanProfileModal }));
+const loadAddEditAirmanModal = () => import('./components/AddEditAirmanModal').then((m) => ({ default: m.AddEditAirmanModal }));
+const loadPdfDutyImportModal = () => import('./components/PdfDutyImportModal').then((m) => ({ default: m.PdfDutyImportModal }));
+const loadSettingsModal = () => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }));
+const loadAdminPasscodeModal = () => import('./components/AdminPasscodeModal').then((m) => ({ default: m.AdminPasscodeModal }));
+const loadStandaloneBackupPage = () => import('./components/StandaloneBackupPage').then((m) => ({ default: m.StandaloneBackupPage }));
+const loadDownloadsView = () => import('./components/DownloadsView').then((m) => ({ default: m.DownloadsView }));
+const NominalRoll = React.lazy(loadNominalRoll);
+const FlightsMiniView = React.lazy(loadFlightsMiniView);
+const LeaveRegisterView = React.lazy(loadLeaveRegisterView);
+const TdyRegisterView = React.lazy(loadTdyRegisterView);
+const DeploymentRegisterView = React.lazy(loadDeploymentRegisterView);
+const IdaCenterDutyView = React.lazy(loadIdaCenterDutyView);
+const MonthlyDutyRegister = React.lazy(loadMonthlyDutyRegister);
+const DutyRosterPeriodView = React.lazy(loadDutyRosterPeriodView);
+const DutyRatioMatrixView = React.lazy(loadDutyRatioMatrixView);
+const DutyAnalytics = React.lazy(loadDutyAnalytics);
+const DutyConflictMonitor = React.lazy(loadDutyConflictMonitor);
+const AirmanProfileModal = React.lazy(loadAirmanProfileModal);
+const AddEditAirmanModal = React.lazy(loadAddEditAirmanModal);
+const PdfDutyImportModal = React.lazy(loadPdfDutyImportModal);
+const SettingsModal = React.lazy(loadSettingsModal);
+const AdminPasscodeModal = React.lazy(loadAdminPasscodeModal);
+const StandaloneBackupPage = React.lazy(loadStandaloneBackupPage);
+const DownloadsView = React.lazy(loadDownloadsView);
 
-// Suspense fallbacks for lazy chunks (existing slate/emerald styling, Loader2 spinner)
-const LazyTabFallback: React.FC = () => (
-  <div className="min-h-[40vh] flex items-center justify-center gap-2 text-slate-500 dark:text-slate-400">
-    <Loader2 className="w-5 h-5 animate-spin text-emerald-600 dark:text-emerald-400" />
-    <span className="text-sm font-semibold">লোড হচ্ছে...</span>
-  </div>
-);
+// User rule (2026-12-17): login-এর পর সব option auto load হয়ে যাবে, option বদলালে
+// "লোড হচ্ছে..." screen আসবে না। তাই login হলেই সব lazy chunk idle সময়ে একে একে
+// preload করা হয়; Suspense fallback-ও খালি (কোনো spinner screen নয়)।
+const preloadAllLazyChunks = () => {
+  const loaders = [loadNominalRoll, loadFlightsMiniView, loadLeaveRegisterView, loadTdyRegisterView, loadDeploymentRegisterView, loadIdaCenterDutyView, loadMonthlyDutyRegister, loadDutyRosterPeriodView, loadDutyRatioMatrixView, loadDutyAnalytics, loadDutyConflictMonitor, loadAirmanProfileModal, loadAddEditAirmanModal, loadPdfDutyImportModal, loadSettingsModal, loadAdminPasscodeModal, loadStandaloneBackupPage, loadDownloadsView];
+  let i = 0;
+  const schedule = (fn: () => void) => {
+    const ric = (window as any).requestIdleCallback as ((cb: () => void, opts?: any) => void) | undefined;
+    if (ric) ric(fn, { timeout: 2000 });
+    else window.setTimeout(fn, 50);
+  };
+  const next = () => {
+    if (i >= loaders.length) return;
+    const load = loaders[i++];
+    load().catch(() => {}).finally(() => schedule(next));
+  };
+  schedule(next);
+};
 
-const LazyModalFallback: React.FC = () => (
-  <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/40 backdrop-blur-[2px]">
-    <div className="flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-3 shadow-xl text-slate-600 dark:text-slate-300">
-      <Loader2 className="w-5 h-5 animate-spin text-emerald-600 dark:text-emerald-400" />
-      <span className="text-sm font-semibold">লোড হচ্ছে...</span>
-    </div>
-  </div>
-);
+const LazyTabFallback: React.FC = () => null;
+const LazyModalFallback: React.FC = () => null;
 
 import {
   checkForAppUpdate,
@@ -112,7 +134,7 @@ import {
 import { Airman, FlightName, ParadeShift, UserRole, ThemePreference } from './types';
 import { INITIAL_AIRMEN } from './data/initialAirmen';
 import { Logo155UASU } from './components/Logo155UASU';
-import { Shield, AlertCircle, X, Loader2 } from 'lucide-react';
+import { Shield, AlertCircle, X } from 'lucide-react';
 import { getCurrentUserSession, clearUserSession, UserSession } from './utils/authSession';
 import { localDb } from './services/localDatabase';
 import {
@@ -135,6 +157,11 @@ const AUTO_LOGOUT_RESUME_CTX_KEY = 'baf_auto_logout_resume_ctx_v1';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<SidebarTab>('overview');
+  // Keep-alive: visited option-গুলো mounted থাকে (hidden), তাই back করলে state ও
+  // scroll যেখানে ছিল সেখান থেকেই দেখায়। নতুন option প্রথমবার শুরু থেকে (scroll top)।
+  const [visitedTabs, setVisitedTabs] = useState<SidebarTab[]>(['overview']);
+  const tabScrollRef = useRef<Record<string, { y: number; inner: { i: number; top: number; left: number }[] }>>({});
+  const tabContainerRefs = useRef<Partial<Record<SidebarTab, HTMLDivElement | null>>>({});
   const [officeIdentity, setOfficeIdentity] = useState(() => getActiveOfficeIdentity());
   const [userSession, setUserSession] = useState<UserSession | null>(() => {
     clearUserSession();
@@ -196,6 +223,45 @@ export default function App() {
       setActiveTab('overview');
     }
   }, [role, activeTab, officeIdentity]);
+
+  const isLoggedIn = !!userSession;
+
+  // Login হলেই সব lazy chunk background-এ preload (option বদল instant হবে)
+  useEffect(() => {
+    if (isLoggedIn) preloadAllLazyChunks();
+  }, [isLoggedIn]);
+
+  useEffect(() => {
+    setVisitedTabs((prev) => (prev.includes(activeTab) ? prev : [...prev, activeTab]));
+  }, [activeTab]);
+
+  // Role USER হয়ে গেলে admin-only visited view unmount (hidden অবস্থায় data না থাকে)
+  useEffect(() => {
+    if (role === 'USER') {
+      const adminOnlyTabs: SidebarTab[] = ['biodata-register', 'duty-ratio', 'analytics', 'conflicts'];
+      setVisitedTabs((prev) => prev.filter((t) => !adminOnlyTabs.includes(t)));
+    }
+  }, [role]);
+
+  // Tab বদলালে: আগেরবার যেখানে ছিল সেখানকার scroll restore, প্রথমবার হলে শুরু (top)
+  useLayoutEffect(() => {
+    if (!isLoggedIn) return;
+    const saved = tabScrollRef.current[activeTab];
+    const apply = () => {
+      window.scrollTo(0, saved?.y ?? 0);
+      const root = tabContainerRefs.current[activeTab];
+      if (root && saved) {
+        const els = root.querySelectorAll('*');
+        saved.inner.forEach((rec) => {
+          const el = els[rec.i] as HTMLElement | undefined;
+          if (el) { el.scrollTop = rec.top; el.scrollLeft = rec.left; }
+        });
+      }
+    };
+    apply();
+    const raf = requestAnimationFrame(apply);
+    return () => cancelAnimationFrame(raf);
+  }, [activeTab, isLoggedIn]);
 
   // Priority 1: Initialize Drive auth listener without flooding Firebase/Canteen reads before portal entry
   useEffect(() => {
@@ -436,6 +502,10 @@ export default function App() {
       localDb.detachManifestListener();
       clearUserSession();
       setUserSession(null);
+      // পরের login-এ default Dashboard, আগের session-এর page/state থাকবে না
+      setActiveTab('overview');
+      setVisitedTabs(['overview']);
+      tabScrollRef.current = {};
       setJustLoggedIn(false);
       setIsQuotaPopupOpen(false);
       setHasSeenNotice(false);
@@ -935,6 +1005,10 @@ export default function App() {
           onAuthenticated={() => {
             const sess = getCurrentUserSession();
             setJustLoggedIn(true);
+            // Default always Dashboard (auto-logout resume-এও)
+            setActiveTab('overview');
+            setVisitedTabs(['overview']);
+            tabScrollRef.current = {};
             setUserSession(sess);
             if (sess?.assignedRole) {
               handleRoleChange(sess.assignedRole as any);
@@ -952,7 +1026,6 @@ export default function App() {
                 if (parsed && parsed.savedAt && Date.now() - parsed.savedAt < 24 * 60 * 60 * 1000) {
                   if (parsed.selectedDate) setSelectedDate(parsed.selectedDate);
                   if (parsed.selectedFlight) setSelectedFlight(parsed.selectedFlight);
-                  if (parsed.activeTab) setActiveTab(parsed.activeTab as SidebarTab);
                   const assignDraftRaw = window.localStorage.getItem(
                     getOfficeScopedStorageKey('baf_assign_duty_pending_draft_v1')
                   );
@@ -1112,7 +1185,7 @@ export default function App() {
             airmen={airmen}
             onSelectFlight={(fl) => {
               setSelectedFlight(fl);
-              setActiveTab("nominal");
+              goToTab("nominal");
             }}
             onViewAirmanHistory={(a) => setSelectedAirmanProfile(a)}
           />
@@ -1178,7 +1251,7 @@ export default function App() {
         return (
           <DutyRatioMatrixView
             role={role}
-            onConfirmNavigate={(nextTab) => setActiveTab(nextTab as SidebarTab)}
+            onConfirmNavigate={(nextTab) => goToTab(nextTab as SidebarTab)}
           />
         );
       case "analytics":
@@ -1195,12 +1268,29 @@ export default function App() {
           <DutyConflictMonitor
             airmen={airmen}
             onViewProfile={(a, config) => setSelectedAirmanProfile({ airman: a, ...config })}
-            onNavigateToRegister={() => setActiveTab("register")}
+            onNavigateToRegister={() => goToTab("register")}
           />
         );
       default:
         return null;
     }
+  };
+
+  const saveTabScroll = (tab: SidebarTab) => {
+    const root = tabContainerRefs.current[tab];
+    const inner = root
+      ? Array.from(root.querySelectorAll('*'))
+          .map((el, i) => ({ i, top: (el as HTMLElement).scrollTop, left: (el as HTMLElement).scrollLeft }))
+          .filter((rec) => rec.top > 0 || rec.left > 0)
+      : [];
+    tabScrollRef.current[tab] = { y: window.scrollY, inner };
+  };
+
+  const goToTab = (nextTab: SidebarTab) => {
+    if (nextTab === activeTab) return;
+    saveTabScroll(activeTab);
+    setVisitedTabs((prev) => (prev.includes(nextTab) ? prev : [...prev, nextTab]));
+    setActiveTab(nextTab);
   };
 
   const handleRequestTabChange = (nextTab: SidebarTab) => {
@@ -1217,7 +1307,7 @@ export default function App() {
       );
       return;
     }
-    setActiveTab(nextTab);
+    goToTab(nextTab);
   };
 
   return (
@@ -1284,19 +1374,20 @@ export default function App() {
 
         {/* Main View Area (Mounts immediately on click with smooth entrance transition) */}
         <main className={`flex-1 ${activeTab === 'duty-ratio' ? 'px-1 sm:px-2 md:px-3 py-3 max-w-none' : activeTab === 'register' ? 'px-2 sm:px-4 lg:px-6 max-w-none' : 'px-4 sm:px-6 lg:px-8 max-w-[1600px]'} py-6 w-full mx-auto print:p-0 print:m-0 print:max-w-none print:w-full`}>
-          <motion.div
-            key={activeTab}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full relative"
-          >
-            <TabErrorBoundary tabKey={activeTab}>
-              <React.Suspense fallback={<LazyTabFallback />}>
-                {renderActiveTabContent(activeTab)}
-              </React.Suspense>
-            </TabErrorBoundary>
-          </motion.div>
+          {visitedTabs.map((tab) => (
+            <div
+              key={tab}
+              ref={(el) => { tabContainerRefs.current[tab] = el; }}
+              className={tab === activeTab ? 'w-full relative' : 'hidden'}
+              aria-hidden={tab !== activeTab}
+            >
+              <TabErrorBoundary tabKey={tab}>
+                <React.Suspense fallback={<LazyTabFallback />}>
+                  {renderActiveTabContent(tab)}
+                </React.Suspense>
+              </TabErrorBoundary>
+            </div>
+          ))}
         </main>
 
         {/* Footer */}
@@ -1374,7 +1465,7 @@ export default function App() {
           }}
           onNavigateToTab={(tab, date) => {
             if (date) setSelectedDate(date);
-            setActiveTab(tab);
+            goToTab(tab);
           }}
         />
         </React.Suspense>
