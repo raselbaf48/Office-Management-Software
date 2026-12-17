@@ -193,6 +193,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
   const [showAllTableInfo, setShowAllTableInfo] = useState<boolean>(false);
   const [settingsTableIdx, setSettingsTableIdx] = useState<number | null>(null);
   const [resetConfirmTableIdx, setResetConfirmTableIdx] = useState<number | null>(null);
+  const [gearTableId, setGearTableId] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [flightViewMode, setFlightViewMode] = useState<'SCHEDULE' | 'DUTY_CARDS'>('SCHEDULE');
 
@@ -517,12 +518,45 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
       ? `Weekly (${formatShortDate(weeklyStartDate)} – ${formatShortDate(weeklyEndDate)}) • `
       : '';
     setAllocatedModeInfo({
-      mode: `${periodPrefix}${allocMode === 'PACKAGE' ? 'Package (2-3 Days Consecutive)' : 'Single (Gap System)'}`,
-      desc: allocMode === 'PACKAGE'
-        ? 'Duties grouped into 2 to 3 consecutive days per block. Click Save to apply.'
-        : 'Duties spread out with optimal rest gaps between days. Click Save to apply.',
+      mode: `${periodPrefix}${allocMode === 'PACKAGE2' ? '02 x Package (টানা ২ দিন)' : allocMode === 'PACKAGE3' ? '03 x Package (টানা ৩ দিন)' : '01 x Single Duty (Gap System)'}`,
+      desc: allocMode === 'SINGLE'
+        ? 'Duties spread out with optimal rest gaps between days. Click Save to apply.'
+        : 'Duties grouped into consecutive-day packages. Click Save to apply.',
     });
     setIsAutoAllocateModalOpen(false);
+    setAutoAllocateToast(true);
+    setTimeout(() => setAutoAllocateToast(false), 4000);
+  };
+
+  const handleAllocateSingleDuty = (tableId: string, allocMode: AllocationMode) => {
+    const activeManpower = draftManpower || DEFAULT_MANPOWER;
+    const weeklyTargetsByTable: Record<string, Partial<Record<FlightName, number>>> = {};
+    if (ratioPeriodMode === 'WEEKLY') {
+      matrix.forEach((tb) => {
+        if (tb.isDisabled) return;
+        weeklyTargetsByTable[tb.id] = {};
+        flights.forEach((fl) => {
+          weeklyTargetsByTable[tb.id][fl] = getPeriodFlightTarget(tb, fl);
+        });
+      });
+    }
+    const allocatedMatrix = autoAllocateDutyMatrix(matrix, activeManpower, allocMode, {
+      periodMode: ratioPeriodMode,
+      dayIndices: ratioPeriodMode === 'WEEKLY' ? activeColumns.map(c => c.dayIdx) : undefined,
+      weekRangeKey: weekRangeKey || undefined,
+      weeklyTargetsByTable: ratioPeriodMode === 'WEEKLY' ? weeklyTargetsByTable : undefined,
+      flightKeys: flights,
+    });
+    const allocatedTable = allocatedMatrix.find((tb) => tb.id === tableId);
+    if (!allocatedTable) return;
+    const merged = matrix.map((tb) => (tb.id === tableId ? allocatedTable : tb));
+    handleRatioCalculated(merged);
+    const dutyTitle = matrix.find((tb) => tb.id === tableId)?.title || '';
+    setAllocatedModeInfo({
+      mode: `${dutyTitle} • ${allocMode === 'PACKAGE2' ? '02 x Package' : allocMode === 'PACKAGE3' ? '03 x Package' : '01 x Single Duty'}`,
+      desc: 'শুধু এই ডিউটি Auto Allocate হয়েছে। Click Save to apply.',
+    });
+    setGearTableId(null);
     setAutoAllocateToast(true);
     setTimeout(() => setAutoAllocateToast(false), 4000);
   };
@@ -1520,11 +1554,12 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
                     </span>
                   )}
                   <button
-                    onClick={() => handleResetTable(tableIdx)}
-                    className="p-1.5 hover:bg-white/20 rounded-lg transition-colors group cursor-pointer"
-                    title="Reset this duty table"
+                    type="button"
+                    onClick={() => setGearTableId(table.id)}
+                    className="p-2 hover:bg-white/20 rounded-lg transition-colors group cursor-pointer"
+                    title="এই ডিউটির Settings: Auto Allocate / Reset"
                   >
-                    <RotateCcw className="w-4 h-4 text-white/70 group-hover:text-white" />
+                    <Settings className="w-5 h-5 text-white/80 group-hover:text-white" />
                   </button>
                 </div>
               </div>
@@ -2562,7 +2597,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
     
       {/* Reset Confirmation Modal */}
       {resetConfirmTableIdx !== null && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[130] flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 w-full max-w-sm rounded-2xl shadow-2xl p-6 text-center border border-slate-200 dark:border-slate-800">
             <div className="w-16 h-16 rounded-full bg-rose-100 dark:bg-rose-900/30 flex items-center justify-center mx-auto mb-4">
               <RotateCcw className="w-8 h-8 text-rose-600 dark:text-rose-400" />
@@ -2588,6 +2623,21 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Per-duty Gear Modal: allocate only this duty, reset at bottom */}
+      <AutoAllocateModal
+        isOpen={gearTableId !== null}
+        onClose={() => setGearTableId(null)}
+        onSelectMode={(mode) => { if (gearTableId) handleAllocateSingleDuty(gearTableId, mode); }}
+        ratioPeriodMode={ratioPeriodMode}
+        weeklyRangeLabel={`${formatShortDate(weeklyStartDate)} – ${formatShortDate(weeklyEndDate)}`}
+        dutyTitle={matrix.find((tb) => tb.id === gearTableId)?.title}
+        onReset={() => {
+          const idx = matrix.findIndex((tb) => tb.id === gearTableId);
+          setGearTableId(null);
+          if (idx >= 0) handleResetTable(idx);
+        }}
+      />
 
       {/* Auto Allocate Mode Selection Modal (Single vs Package) */}
       <AutoAllocateModal

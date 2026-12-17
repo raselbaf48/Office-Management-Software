@@ -261,7 +261,7 @@ export function calculateExactDutyRatios(
  *   targetDaily = Math.round(flightTotal / numDays)
  * - Uses a post-allocation swap smoother to eliminate outliers and clusterings.
  */
-export type AllocationMode = 'SINGLE' | 'PACKAGE';
+export type AllocationMode = 'SINGLE' | 'PACKAGE' | 'PACKAGE2' | 'PACKAGE3';
 
 export interface AutoAllocateOptions {
   periodMode?: 'MONTHLY' | 'WEEKLY';
@@ -277,6 +277,8 @@ export function autoAllocateDutyMatrix(
   mode: AllocationMode = 'SINGLE',
   options?: AutoAllocateOptions
 ): DutyRatioTable[] {
+  const pkgSize = mode === 'PACKAGE2' ? 2 : mode === 'PACKAGE3' ? 3 : 0;
+  const isPackage = mode !== 'SINGLE';
   const isWeekly = options?.periodMode === 'WEEKLY' && Array.isArray(options?.dayIndices) && options!.dayIndices!.length > 0;
   const activeDayIndices = isWeekly
     ? options!.dayIndices!
@@ -565,11 +567,11 @@ export function autoAllocateDutyMatrix(
     let curOn = 0;
     let curOff = 0;
 
-    if (mode === 'PACKAGE') {
+    if (isPackage) {
       const gaps = Math.max(0, numDays - target);
       const canFit23 = target >= 2 && 3 * (gaps + 1) >= target;
-      const minBlock = canFit23 ? 2 : Math.max(2, Math.floor(target / Math.max(1, gaps + 1)));
-      const maxBlock = canFit23 ? 3 : Math.max(3, Math.ceil(target / Math.max(1, gaps + 1)));
+      const minBlock = pkgSize > 0 && target >= pkgSize ? pkgSize : canFit23 ? 2 : Math.max(2, Math.floor(target / Math.max(1, gaps + 1)));
+      const maxBlock = pkgSize > 0 && target >= pkgSize ? Math.max(pkgSize, Math.ceil(target / Math.max(1, gaps + 1))) : canFit23 ? 3 : Math.max(3, Math.ceil(target / Math.max(1, gaps + 1)));
       const maxOffPackage = Math.max(2, Math.ceil(gaps / Math.max(1, Math.floor(target / 2))) + 2);
 
       const scoreBlock = (len: number) => {
@@ -791,7 +793,7 @@ export function autoAllocateDutyMatrix(
           const { maxOnStreak, maxOffStreak, gaps } = getDutyLimits(target);
           const maxAllowedToday = Math.max(1, Math.ceil(target / numDays));
           const canFit23 = target >= 2 && 3 * (gaps + 1) >= target;
-          const maxPkgBlock = canFit23 ? 3 : Math.max(3, Math.ceil(target / Math.max(1, gaps + 1)));
+          const maxPkgBlock = pkgSize > 0 ? Math.max(pkgSize, Math.ceil(target / Math.max(1, gaps + 1))) : canFit23 ? 3 : Math.max(3, Math.ceil(target / Math.max(1, gaps + 1)));
           const lim = flightDailyLimits[fl];
           const hLim = flightHeavyDailyLimits[fl];
           const load = dailyFlightLoad[fl][d];
@@ -973,6 +975,8 @@ export function autoAllocateDutyMatrix(
 
         const getPkgTier = (x: ReturnType<typeof buildCandidate>): number => {
           if (x.rem >= x.daysLeft && x.rem > 0) return 0; // Must finish quota
+          if (pkgSize > 0 && x.onStreak > 0 && x.onStreak < pkgSize && x.rem >= 1) return 1; // Critical: complete block to package size
+          if (pkgSize === 2 && x.onStreak === 2) return 11; // 02 x Package: never extend past 2
           if (x.onStreak === 1 && x.rem >= 1) return 1; // Critical: complete 1 -> 2 block
           if (x.onStreak === 2 && (x.rem === 1 || x.rem === 3 || (!hasSlotTomorrow(d) && x.rem >= 1))) return 2; // Cleanly complete 2 -> 3
           if (x.onStreak === 0 && x.rem >= 2 && x.hasCapTomorrow && x.hasCapToday) return 3; // Start new >=2 block with d+1 capacity
@@ -993,7 +997,7 @@ export function autoAllocateDutyMatrix(
 
           if (a.today !== b.today) return a.today - b.today;
 
-          if (mode === 'PACKAGE') {
+          if (isPackage) {
             const aTier = getPkgTier(a);
             const bTier = getPkgTier(b);
             if (aTier !== bTier) return aTier - bTier;
@@ -2271,7 +2275,7 @@ export function autoAllocateDutyMatrix(
               if (d2 === d1 || table.data[f1][d2] > 0) continue;
               if (table.data[f1][d2] + 1 > maxF1) continue;
               const adj2 = (d2 > 0 && table.data[f1][d2 - 1] > 0) || (d2 + 1 < numDays && table.data[f1][d2 + 1] > 0);
-              if (mode === 'PACKAGE' && !adj2) continue;
+              if (isPackage && !adj2) continue;
 
               for (const f2 of elig) {
                 if (f2 === f1 || table.data[f2][d2] < 1) continue;
@@ -2355,7 +2359,7 @@ export function autoAllocateDutyMatrix(
     }
 
     // 7F: Transactional 2-Day Block Swap (PACKAGE) + Depth-2 Double-Swap Chain
-    if (mode === 'PACKAGE') {
+    if (isPackage) {
       for (let iter = 0; iter < 60; iter++) {
         let blockSwapped = false;
         const baseViol = getBoundViolations();
@@ -2475,7 +2479,7 @@ export function autoAllocateDutyMatrix(
           for (let d = 0; d < numDays; d++) {
             if (table.data[f1][d] === 0 && 1 <= maxF1) {
               const adj = (d > 0 && table.data[f1][d - 1] > 0) || (d + 1 < numDays && table.data[f1][d + 1] > 0);
-              if (mode === 'PACKAGE' ? adj : !adj) d2Cands.push(d);
+              if (isPackage ? adj : !adj) d2Cands.push(d);
             }
           }
 
@@ -2509,7 +2513,7 @@ export function autoAllocateDutyMatrix(
                     for (let d = 0; d < numDays; d++) {
                       if (table.data[f2][d] === 0 && 1 <= maxF2) {
                         const adj = (d > 0 && table.data[f2][d - 1] > 0) || (d + 1 < numDays && table.data[f2][d + 1] > 0);
-                        if (mode === 'PACKAGE' ? adj : !adj) dBCands.push(d);
+                        if (isPackage ? adj : !adj) dBCands.push(d);
                       }
                     }
 
