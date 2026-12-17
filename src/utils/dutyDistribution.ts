@@ -2944,6 +2944,21 @@ export function autoAllocateDutyMatrix(
   // for a flight whose quota allows gaps.
   {
     const tables = newMatrix.filter((tb) => !tb.isDisabled && !isStaticDailyUniformDuty(tb) && (!onlyTableId || tb.id === onlyTableId));
+    // Band limits must come from TARGET totals, not mid-allocation actuals:
+    // actuals can be higher (e.g. 128 vs target 123), silently widening the
+    // band to 4-5 and letting a daily 5 survive for a 123-total flight
+    // whose true band is 3-4.
+    flights.forEach((fl) => {
+      const targetTotal = newMatrix
+        .filter((tb) => !tb.isDisabled)
+        .reduce((s, tb) => s + (tableTargets[tb.id]?.[fl] ?? 0), 0);
+      if (targetTotal > 0) {
+        flightPeriodTotals[fl] = targetTotal;
+        const base = Math.floor(targetTotal / numDays);
+        const rem = targetTotal % numDays;
+        flightDailyLimits[fl] = { min: base, max: rem > 0 ? base + 1 : base, base, rem };
+      }
+    });
     // quota exactness: move days from over-target to under-target flight in same duty
     for (const tb of tables) {
       for (let guard = 0; guard < 200; guard++) {
@@ -2963,6 +2978,63 @@ export function autoAllocateDutyMatrix(
         if (!moved) break;
       }
     }
+    const reconcileExact = () => {
+    // Final exact reconciliation: allocated == target per flight AND
+    // daily total == daily requirement, in every mode.
+    for (const tb of tables) {
+      const req = tb.dailyRequirements || [];
+      for (let guard = 0; guard < 500; guard++) {
+        const sums = flights.map((fl) => (tb.data[fl] || []).reduce((s, v) => s + v, 0));
+        const diffs = flights.map((fl, i) => sums[i] - (tableTargets[tb.id]?.[fl] ?? 0));
+        const daily = Array.from({ length: numDays }, (_, d) => flights.reduce((s, fl) => s + (tb.data[fl]?.[d] || 0), 0));
+        const overIdx = diffs.findIndex((x) => x > 0);
+        const underIdx = diffs.findIndex((x) => x < 0);
+        // Band-aware day choice: fill the lightest under-day, drain the
+        // heaviest over-day, so reconciliation itself respects the band.
+        let dayOver = -1, dayUnder = -1, bestOverLoad = -1, bestUnderLoad = Infinity;
+        for (let d = 0; d < numDays; d++) {
+          if (req[d] === undefined) continue;
+          if (daily[d] > req[d]) {
+            const load = Math.max(...flights.map((fl) => dailyFlightLoad[fl][d]));
+            if (load > bestOverLoad) { bestOverLoad = load; dayOver = d; }
+          }
+          if (daily[d] < req[d] && underIdx >= 0) {
+            const load = dailyFlightLoad[flights[underIdx]][d];
+            if (load < bestUnderLoad) { bestUnderLoad = load; dayUnder = d; }
+          } else if (daily[d] < req[d] && dayUnder < 0) dayUnder = d;
+        }
+        if (overIdx < 0 && underIdx < 0 && dayOver < 0 && dayUnder < 0) break;
+        let done = false;
+        if (underIdx >= 0 && dayUnder >= 0) {
+          const fl = flights[underIdx];
+          tb.data[fl][dayUnder] += 1; dailyFlightLoad[fl][dayUnder] += 1; done = true;
+        } else if (overIdx >= 0 && dayOver >= 0 && (tb.data[flights[overIdx]]?.[dayOver] || 0) > 0) {
+          const fl = flights[overIdx];
+          tb.data[fl][dayOver] -= 1; dailyFlightLoad[fl][dayOver] -= 1; done = true;
+        } else if (overIdx >= 0 && underIdx >= 0) {
+          const fo = flights[overIdx], fu = flights[underIdx];
+          for (let d = 0; d < numDays && !done; d++) {
+            if ((tb.data[fo]?.[d] || 0) > 0) {
+              tb.data[fo][d] -= 1; tb.data[fu][d] += 1;
+              dailyFlightLoad[fo][d] -= 1; dailyFlightLoad[fu][d] += 1; done = true;
+            }
+          }
+        } else if (dayOver >= 0) {
+          // daily exceeds req but quotas exact: remove from a flight present that day
+          // only if some flight is over target elsewhere handled above; else break to avoid quota break
+          const fl = flights.find((f) => (tb.data[f]?.[dayOver] || 0) > 0 && diffs[flights.indexOf(f)] > 0);
+          if (fl) { tb.data[fl][dayOver] -= 1; dailyFlightLoad[fl][dayOver] -= 1; done = true; }
+        } else if (dayUnder >= 0) {
+          const fl = flights.find((f) => diffs[flights.indexOf(f)] < 0);
+          if (fl) { tb.data[fl][dayUnder] += 1; dailyFlightLoad[fl][dayUnder] += 1; done = true; }
+        }
+        if (!done) break;
+      }
+    }
+
+    };
+    // Exact quota/req FIRST, then band repair (which preserves both).
+    reconcileExact();
     const idealOf = (fl: FlightName) => (flightPeriodTotals[fl] || 0) / numDays;
     const blockPen = (tb: WorkTable, fl: FlightName) => {
       setModeForTable(tb.id);
@@ -3092,46 +3164,97 @@ export function autoAllocateDutyMatrix(
       }
       if (!improved) break;
     }
-    // Final exact reconciliation: allocated == target per flight AND
-    // daily total == daily requirement, in every mode.
-    for (const tb of tables) {
-      const req = tb.dailyRequirements || [];
-      for (let guard = 0; guard < 500; guard++) {
-        const sums = flights.map((fl) => (tb.data[fl] || []).reduce((s, v) => s + v, 0));
-        const diffs = flights.map((fl, i) => sums[i] - (tableTargets[tb.id]?.[fl] ?? 0));
-        const daily = Array.from({ length: numDays }, (_, d) => flights.reduce((s, fl) => s + (tb.data[fl]?.[d] || 0), 0));
-        const overIdx = diffs.findIndex((x) => x > 0);
-        const underIdx = diffs.findIndex((x) => x < 0);
-        const dayOver = daily.findIndex((v, d) => req[d] !== undefined && v > req[d]);
-        const dayUnder = daily.findIndex((v, d) => req[d] !== undefined && v < req[d]);
-        if (overIdx < 0 && underIdx < 0 && dayOver < 0 && dayUnder < 0) break;
-        let done = false;
-        if (underIdx >= 0 && dayUnder >= 0) {
-          const fl = flights[underIdx];
-          tb.data[fl][dayUnder] += 1; dailyFlightLoad[fl][dayUnder] += 1; done = true;
-        } else if (overIdx >= 0 && dayOver >= 0 && (tb.data[flights[overIdx]]?.[dayOver] || 0) > 0) {
-          const fl = flights[overIdx];
-          tb.data[fl][dayOver] -= 1; dailyFlightLoad[fl][dayOver] -= 1; done = true;
-        } else if (overIdx >= 0 && underIdx >= 0) {
-          const fo = flights[overIdx], fu = flights[underIdx];
-          for (let d = 0; d < numDays && !done; d++) {
-            if ((tb.data[fo]?.[d] || 0) > 0) {
-              tb.data[fo][d] -= 1; tb.data[fu][d] += 1;
-              dailyFlightLoad[fo][d] -= 1; dailyFlightLoad[fu][d] += 1; done = true;
+    // Hard band repair: every flight's daily load must sit inside
+    // [floor(total/days), ceil(total/days)]. Same-table day swaps between
+    // two flights preserve every quota and every daily requirement, so
+    // this can run last without breaking exactness. Accept a swap only
+    // when total band violation strictly decreases (tie-break: lower
+    // block/load cost). If no single swap helps, try 3-cycles. A residual
+    // violation is only possible when a duty's daily-requirement pattern
+    // itself forces it (e.g. req spikes above the band on fixed days).
+    const bandRepair = () => {
+    const bandViolation = () => flights.reduce((s, fl) => {
+      const lim = flightDailyLimits[fl];
+      if (!lim) return s;
+      return s + dailyFlightLoad[fl].reduce((a, v) => a + Math.max(0, v - lim.max) + Math.max(0, lim.min - v), 0);
+    }, 0);
+    const applySwap = (tb: WorkTable, f1: FlightName, d1: number, f2: FlightName, d2: number, dir: 1 | -1) => {
+      tb.data[f1][d1] -= dir; tb.data[f1][d2] += dir;
+      tb.data[f2][d2] -= dir; tb.data[f2][d1] += dir;
+      dailyFlightLoad[f1][d1] -= dir; dailyFlightLoad[f1][d2] += dir;
+      dailyFlightLoad[f2][d2] -= dir; dailyFlightLoad[f2][d1] += dir;
+    };
+    for (let round = 0; round < 60 && bandViolation() > 0; round++) {
+      let best: { tb: WorkTable; f1: FlightName; d1: number; f2: FlightName; d2: number; gain: number; cost: number } | null = null;
+      const v0 = bandViolation();
+      for (const tb of tables) {
+        for (const f1 of flights) {
+          const lim1 = flightDailyLimits[f1];
+          if (!lim1) continue;
+          for (let d1 = 0; d1 < numDays; d1++) {
+            if ((tb.data[f1]?.[d1] || 0) === 0) continue;
+            const over1 = dailyFlightLoad[f1][d1] > lim1.max;
+            for (const f2 of flights) {
+              if (f2 === f1) continue;
+              const lim2 = flightDailyLimits[f2];
+              for (let d2 = 0; d2 < numDays; d2++) {
+                if (d2 === d1 || (tb.data[f2]?.[d2] || 0) === 0) continue;
+                const under1 = dailyFlightLoad[f1][d2] < lim1.min;
+                const over2 = lim2 && dailyFlightLoad[f2][d2] > lim2.max;
+                const under2 = lim2 && dailyFlightLoad[f2][d1] < lim2.min;
+                if (!over1 && !under1 && !over2 && !under2) continue;
+                // Prefer not stacking a second duty in an occupied cell.
+                const stack = ((tb.data[f1]?.[d2] || 0) > 0 ? 1 : 0) + ((tb.data[f2]?.[d1] || 0) > 0 ? 1 : 0);
+                applySwap(tb, f1, d1, f2, d2, 1);
+                const gain = v0 - bandViolation();
+                const cost = loadCost(f1) + loadCost(f2) + blockPen(tb, f1) + blockPen(tb, f2) + stack * 10000;
+                applySwap(tb, f1, d1, f2, d2, -1);
+                if (gain > 0 && (!best || gain > best.gain || (gain === best.gain && cost < best.cost))) {
+                  best = { tb, f1, d1, f2, d2, gain, cost };
+                }
+              }
             }
           }
-        } else if (dayOver >= 0) {
-          // daily exceeds req but quotas exact: remove from a flight present that day
-          // only if some flight is over target elsewhere handled above; else break to avoid quota break
-          const fl = flights.find((f) => (tb.data[f]?.[dayOver] || 0) > 0 && diffs[flights.indexOf(f)] > 0);
-          if (fl) { tb.data[fl][dayOver] -= 1; dailyFlightLoad[fl][dayOver] -= 1; done = true; }
-        } else if (dayUnder >= 0) {
-          const fl = flights.find((f) => diffs[flights.indexOf(f)] < 0);
-          if (fl) { tb.data[fl][dayUnder] += 1; dailyFlightLoad[fl][dayUnder] += 1; done = true; }
         }
-        if (!done) break;
       }
+      if (best) { applySwap(best.tb, best.f1, best.d1, best.f2, best.d2, 1); continue; }
+      // 3-cycle fallback: f1 d1->d2, f2 d2->d3, f3 d3->d1 in one table.
+      let cyc: { tb: WorkTable; fs: FlightName[]; ds: number[] } | null = null;
+      outer: for (const tb of tables) {
+        for (const f1 of flights) {
+          const lim1 = flightDailyLimits[f1];
+          if (!lim1) continue;
+          for (let d1 = 0; d1 < numDays; d1++) {
+            if ((tb.data[f1]?.[d1] || 0) === 0 || dailyFlightLoad[f1][d1] <= lim1.min) continue;
+            for (const f2 of flights) {
+              if (f2 === f1) continue;
+              for (let d2 = 0; d2 < numDays; d2++) {
+                if (d2 === d1 || (tb.data[f2]?.[d2] || 0) === 0) continue;
+                if (dailyFlightLoad[f1][d1] <= lim1.max && dailyFlightLoad[f1][d2] >= lim1.min) continue;
+                for (const f3 of flights) {
+                  if (f3 === f1 || f3 === f2) continue;
+                  for (let d3 = 0; d3 < numDays; d3++) {
+                    if (d3 === d1 || d3 === d2 || (tb.data[f3]?.[d3] || 0) === 0) continue;
+                    applySwap(tb, f1, d1, f2, d2, 1);
+                    applySwap(tb, f2, d2, f3, d3, 1);
+                    // net effect check via violation
+                    const gain = v0 - bandViolation();
+                    if (gain > 0) { cyc = { tb, fs: [f1, f2, f3], ds: [d1, d2, d3] }; break outer; }
+                    applySwap(tb, f2, d2, f3, d3, -1);
+                    applySwap(tb, f1, d1, f2, d2, -1);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      if (!cyc) break;
     }
+    };
+    bandRepair();
+    reconcileExact();
+    bandRepair();
 
   }
 

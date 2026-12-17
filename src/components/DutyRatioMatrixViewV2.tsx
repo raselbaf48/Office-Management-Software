@@ -497,8 +497,9 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
     mode: 'Single',
     desc: 'Duties distributed with optimal gaps',
   });
-  // Combined selection system: overall mode applies to all duties;
-  // an individual duty selection overrides only that duty.
+  // Combined selection system: selecting a mode in COMBINED resets ALL
+  // individual duty selections to that mode. Afterwards an individual gear
+  // change stays fixed until combined is changed again.
   const [overallAllocMode, setOverallAllocMode] = useState<AllocationMode>(() => {
     try { return (JSON.parse(localStorage.getItem('baf_duty_alloc_modes_v1') || '{}').overall as AllocationMode) || 'SINGLE'; } catch { return 'SINGLE'; }
   });
@@ -539,7 +540,9 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
       });
     }
     setOverallAllocMode(allocMode);
-    persistAllocModes(allocMode, dutyAllocOverrides, 'AUTO');
+    // Combined select resets every individual duty selection to this mode.
+    setDutyAllocOverrides({});
+    persistAllocModes(allocMode, {}, 'AUTO');
     const allocatedMatrix = autoAllocateDutyMatrix(matrix, activeManpower, allocMode, {
       periodMode: ratioPeriodMode,
       dayIndices: ratioPeriodMode === 'WEEKLY' ? activeColumns.map(c => c.dayIdx) : undefined,
@@ -547,7 +550,7 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
       weeklyTargetsByTable: ratioPeriodMode === 'WEEKLY' ? weeklyTargetsByTable : undefined,
       flightKeys: flights,
       offDayIndices: activeColumns.map((c, i) => (c.isOffDay ? i : -1)).filter((i) => i >= 0),
-      modeByTableId: dutyAllocOverrides,
+      modeByTableId: {},
     });
     handleRatioCalculated(allocatedMatrix);
     const periodPrefix = ratioPeriodMode === 'WEEKLY'
