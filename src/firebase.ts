@@ -54,7 +54,7 @@ export function getMasterCredentials(): MasterCredentials {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object' && parsed.masterUserId) {
           return {
-            masterUserId: String(parsed.masterUserId).trim() || MASTER_USER_ID,
+            masterUserId: MASTER_USER_ID, // Master User ID fixed 48456 in all apps
             masterPin: String(parsed.masterPin || '48456').trim() || '48456',
             masterName: String(parsed.masterName || DEFAULT_MASTER_NAME).trim() || DEFAULT_MASTER_NAME,
             masterRank: String(parsed.masterRank || DEFAULT_MASTER_RANK).trim() || DEFAULT_MASTER_RANK,
@@ -2303,7 +2303,7 @@ export async function saveMasterCredentials(
   newMasterName?: string,
   newMasterRank?: string
 ): Promise<MasterCredentials> {
-  const cleanId = String(newMasterUserId || '').replace(/^BD\/?/i, '').replace(/\s+/g, '').trim();
+  const cleanId = MASTER_USER_ID; // fixed, ignore any passed ID
   const cleanPin = String(newMasterPin || '').trim();
   if (!cleanId) {
     throw new Error('Master User ID cannot be empty.');
@@ -2438,7 +2438,7 @@ export async function syncMasterCredentialsFromCloud(force = false): Promise<Mas
             const localTime = new Date(local.updatedAt || 0).getTime();
             if (cloudTime >= localTime) {
               const next: MasterCredentials = {
-                masterUserId: String(parsed.masterUserId).trim(),
+                masterUserId: MASTER_USER_ID,
                 masterPin: String(parsed.masterPin).trim(),
                 masterName: String(parsed.masterName || local.masterName || DEFAULT_MASTER_NAME).trim() || DEFAULT_MASTER_NAME,
                 masterRank: String(parsed.masterRank || local.masterRank || DEFAULT_MASTER_RANK).trim() || DEFAULT_MASTER_RANK,

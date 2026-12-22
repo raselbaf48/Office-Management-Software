@@ -1649,9 +1649,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <form onSubmit={handleUpdateMasterCredentials} className="flex flex-col gap-2 w-full sm:w-auto mt-4 sm:mt-0">
                             <input
                               type="text"
-                              placeholder="Master User ID (e.g. 48456)"
-                              value={masterIdDraft}
-                              onChange={e => setMasterIdDraft(e.target.value)}
+                              placeholder="Master User ID"
+                              value="48456"
+                              readOnly
                               className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-1.5 text-sm font-mono dark:text-white"
                             />
                             <input

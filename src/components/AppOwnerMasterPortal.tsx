@@ -182,7 +182,7 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
   );
 
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'offices' | 'approvals' | 'cloud_pool' | 'cloud_quota' | 'maintenance' | 'settings'>(() => {
+  const [activeTab, setActiveTab] = useState<'offices' | 'approvals' | 'users' | 'cloud_pool' | 'cloud_quota' | 'maintenance' | 'settings'>(() => {
     const initialReqs = getPendingOfficeRequestsLocal();
     return initialReqs.some((r) => r.status === 'PENDING') ? 'approvals' : 'offices';
   });
@@ -418,11 +418,7 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
       cleanId === MASTER_USER_ID ||
       cleanDigits === MASTER_USER_ID;
 
-    const isValidPin =
-      isMasterPinMatch(cleanPin) ||
-      cleanPin === currentMasterCreds.masterPin ||
-      cleanPin === MASTER_USER_PIN ||
-      cleanPin === '1124';
+    const isValidPin = isMasterPinMatch(cleanPin);
 
     if (isValidMasterId && isValidPin) {
       sessionStorage.setItem('baf_master_owner_authenticated', 'true');
@@ -551,11 +547,7 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
         cleanId === MASTER_USER_ID ||
         cleanDigits === MASTER_USER_ID;
 
-      const isValidPin =
-        isMasterPinMatch(cleanPin) ||
-        cleanPin === currentMasterCreds.masterPin ||
-        cleanPin === MASTER_USER_PIN ||
-        cleanPin === '1124';
+      const isValidPin = isMasterPinMatch(cleanPin);
 
       if (isValidMasterId && isValidPin) {
         sessionStorage.setItem('baf_master_owner_authenticated', 'true');
@@ -751,10 +743,7 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
       setMasterSettingsError('Please enter your Current Master PIN to confirm changes.');
       return;
     }
-    const isCurValid =
-      isMasterPinMatch(cleanCurPin) ||
-      cleanCurPin === currentMasterCreds.masterPin ||
-      cleanCurPin === '1124';
+    const isCurValid = isMasterPinMatch(cleanCurPin);
     if (!isCurValid) {
       setMasterSettingsError('Current Master PIN is incorrect.');
       return;
@@ -1679,7 +1668,7 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
                 >
                   <div className="flex items-center gap-2.5">
                     <ClipboardCheck className="w-4 h-4 shrink-0" />
-                    <span>Approval Requests</span>
+                    <span>Approvals</span>
                   </div>
                   <span
                     className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-black ${
@@ -1692,6 +1681,15 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
                   >
                     {pendingCount}
                   </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('users'); setMobileSidebarOpen(false); }}
+                  className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${activeTab === 'users' ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-white'}`}
+                >
+                  <div className="flex items-center gap-2.5"><UserCheck className="w-4 h-4 shrink-0" /><span>Cloud Users</span></div>
+                  <ChevronRight className="w-3.5 h-3.5 opacity-60 hidden md:block" />
                 </button>
 
                 <button
@@ -1861,7 +1859,9 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
                     {activeTab === 'offices'
                       ? 'Registered Office Workspaces'
                       : activeTab === 'approvals'
-                      ? 'New Office Approval Queue'
+                      ? 'Approvals — New Office Requests'
+                      : activeTab === 'users'
+                      ? 'Cloud Users & User Management'
                       : activeTab === 'cloud_pool'
                       ? 'Auto Cloud Pool (Multi-Firebase Sharding)'
                       : activeTab === 'cloud_quota'
@@ -1880,13 +1880,15 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
                     ? 'Inspect, enter, disable/enable, or view login history for any registered office.'
                     : activeTab === 'approvals'
                     ? 'Review and approve new office setup requests submitted from the login portal.'
+                    : activeTab === 'users'
+                    ? 'Per-office user management and login history.'
                     : activeTab === 'cloud_pool'
                     ? 'Register free Firebase projects here. New offices automatically get separate clouds with zero user hassle.'
                     : activeTab === 'cloud_quota'
                     ? 'Live Firestore daily Spark quota %, detailed consumption causes, and automatic daily reset at Midnight PT.'
                     : activeTab === 'maintenance'
                     ? 'Activate, schedule, or deactivate global application maintenance mode across all offices.'
-                    : 'Configure Master Rank, Name, User ID, and Master PIN for global workspace access.'}
+                    : 'Master User ID 48456 (fixed) — change Master PIN here for global workspace access.'}
                 </p>
               </div>
 
@@ -2507,6 +2509,20 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
               )}
 
               {/* TAB: AUTO CLOUD POOL (MULTI-FIREBASE SHARDING) */}
+              {activeTab === 'users' && (
+                <div className="p-6 space-y-4">
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+                    <h3 className="font-black text-slate-900 dark:text-white">Cloud Users &amp; User / Member Management</h3>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">এই অ্যাপে প্রতিটা অফিসের user আলাদা — user management অফিসের ভিতরে Settings → User Management থেকে হয় (role বদল, access বন্ধসহ)। সব অফিসের user এক তালিকায় এখানে দেখানো হয় না, কারণ বর্তমান backend-এ user PIN নিরাপদভাবে আলাদা করা নেই — security hardening শেষ হলে Cloud Users তালিকা এখানে আসবে।</p>
+                  </div>
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+                    <h3 className="font-black text-slate-900 dark:text-white">Login History</h3>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">Registered Offices tab-এ প্রতিটা অফিসের পাশে Login History বাটনে ওই অফিসের realtime login history দেখা যায়।</p>
+                    <button type="button" onClick={() => setActiveTab('offices')} className="mt-3 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer">Registered Offices খুলুন</button>
+                  </div>
+                </div>
+              )}
+
               {activeTab === 'cloud_pool' && (
                 <div className="space-y-5">
                   {/* Primary Default Cloud Status + Copy Rules Bar */}
@@ -3345,7 +3361,7 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
                         Master Profile, User ID &amp; PIN Configuration
                       </h3>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        Set the Master Rank, Name, User ID, and Master PIN used across all offices and inside the Master Control Center.
+                        Master User ID is fixed 48456. Set Master Rank, Name and PIN used across all offices and inside the Master Control Center.
                       </p>
                     </div>
                   </div>
@@ -3432,11 +3448,8 @@ export const AppOwnerMasterPortal: React.FC<AppOwnerMasterPortalProps> = ({
                           <UserCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                           <input
                             type="text"
-                            value={newMasterIdDraft}
-                            onChange={(e) => {
-                              setNewMasterIdDraft(e.target.value);
-                              setMasterSettingsError('');
-                            }}
+                            value="48456"
+                            readOnly
                             placeholder="e.g. 48456"
                             className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
                           />
