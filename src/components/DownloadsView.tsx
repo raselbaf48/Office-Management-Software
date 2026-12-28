@@ -10,22 +10,19 @@ import {
   File as FileIcon,
   Inbox,
   Share2,
-  Trash2,
-  X,
 } from 'lucide-react';
 import { isNativeAppShell, isWailsShell, triggerFileDownload } from '../utils/nativeBridge';
 import {
-  clearAllDownloads,
   formatBytes,
   listDownloads,
-  removeDownload,
   StoredDownload,
 } from '../services/downloads';
+import { DownloadPreviewModal } from './DownloadPreviewModal';
 
 /**
  * Downloads safety-net page (adapted from OfficeMate): every exported
  * file is recorded in IndexedDB by triggerFileDownload, so it can be
- * downloaded again, shared or deleted here — even if the original
+ * downloaded again or shared here (latest 20 only, no clear/delete) — even if the original
  * save to the device silently failed inside the Android app.
  */
 
@@ -61,8 +58,8 @@ function formatDateTime(iso: string): string {
 export const DownloadsView: React.FC = () => {
   const [items, setItems] = useState<StoredDownload[]>([]);
   const [loading, setLoading] = useState(true);
-  const [pendingDelete, setPendingDelete] = useState<StoredDownload | null>(null);
-  const [confirmClear, setConfirmClear] = useState(false);
+  const [shareNotice, setShareNotice] = useState('');
+  const [preview, setPreview] = useState<StoredDownload | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -88,37 +85,34 @@ export const DownloadsView: React.FC = () => {
   };
 
   const handleShare = async (rec: StoredDownload) => {
+    setShareNotice('');
     try {
       const file = new File([rec.blob], rec.filename, { type: rec.mimeType });
       const nav = navigator as Navigator & {
         canShare?: (data: { files: File[] }) => boolean;
-        share?: (data: { files: File[] }) => Promise<void>;
+        share?: (data: { files: File[]; title?: string }) => Promise<void>;
       };
       if (nav.canShare && nav.share && nav.canShare({ files: [file] })) {
-        await nav.share({ files: [file] });
+        await nav.share({ files: [file], title: rec.filename });
       } else {
-        triggerFileDownload(rec.blob, rec.filename, { skipRecord: true });
+        // Android WebView (installed app) cannot share files and there is
+        // no native share bridge yet. NEVER fall back to downloading here —
+        // the user tapped Share, not Download.
+        setShareNotice(
+          'এই app version-এ সরাসরি Share হয় না। Download করে Files থেকে share করো — পরের APK update-এ সরাসরি Share আসবে। (Sharing is not supported in this app version yet — download the file, then share it from Files.)',
+        );
       }
-    } catch {
-      // Share sheet dismissed by the user — nothing to report.
+    } catch (err) {
+      // User dismissed the share sheet — nothing to report. Other errors
+      // get the same clear notice instead of a silent download.
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        setShareNotice(
+          'এই app version-এ সরাসরি Share হয় না। Download করে Files থেকে share করো — পরের APK update-এ সরাসরি Share আসবে। (Sharing is not supported in this app version yet — download the file, then share it from Files.)',
+        );
+      }
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!pendingDelete) return;
-    const target = pendingDelete;
-    setPendingDelete(null);
-    await removeDownload(target.id);
-    await refresh();
-  };
-
-  const handleConfirmClear = async () => {
-    setConfirmClear(false);
-    await clearAllDownloads();
-    await refresh();
-  };
-
-  const confirmOpen = pendingDelete !== null || confirmClear;
 
   // Always-available app install (reinstall path): the login-page Install
   // button hides permanently once tapped (flag + cookie) and the web
@@ -190,25 +184,21 @@ export const DownloadsView: React.FC = () => {
           <h2 className="text-xl font-bold text-slate-900 dark:text-white">Downloads</h2>
           <p className="mt-0.5 text-[13px] text-slate-500 dark:text-slate-400">
             Files you exported from Office Management, saved inside the app on
-            this device.
+            this device. Latest 20 files are shown.
             {items.length > 0
               ? ` ${items.length} file${items.length === 1 ? '' : 's'} · ${formatBytes(totalSize)}`
               : ''}
           </p>
         </div>
-        {items.length > 0 ? (
-          <button
-            type="button"
-            onClick={() => setConfirmClear(true)}
-            className="flex items-center gap-2 rounded-lg border px-3 py-2 text-[13px] font-medium transition-colors border-red-200 bg-red-50 text-red-700 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-900/40 cursor-pointer"
-          >
-            <Trash2 className="h-4 w-4" />
-            Clear all
-          </button>
-        ) : null}
       </div>
 
       {installCard}
+
+      {shareNotice ? (
+        <div className="mb-4 rounded-2xl border px-4 py-3 text-[13px] border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+          {shareNotice}
+        </div>
+      ) : null}
 
       {loading ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">Loading…</p>
@@ -228,7 +218,9 @@ export const DownloadsView: React.FC = () => {
             return (
               <div
                 key={rec.id}
-                className="flex items-center gap-3 rounded-2xl border px-4 py-3 bg-white border-slate-200 dark:bg-slate-900 dark:border-slate-800"
+                onClick={() => setPreview(rec)}
+                title="Tap to preview"
+                className="flex cursor-pointer items-center gap-3 rounded-2xl border px-4 py-3 bg-white border-slate-200 hover:border-emerald-300 dark:bg-slate-900 dark:border-slate-800 dark:hover:border-emerald-800"
               >
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-900/50 dark:text-emerald-300">
                   <Icon className="h-5 w-5" />
@@ -247,7 +239,7 @@ export const DownloadsView: React.FC = () => {
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => handleDownloadAgain(rec)}
+                    onClick={(e) => { e.stopPropagation(); handleDownloadAgain(rec); }}
                     title="Download again"
                     className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-colors bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400 cursor-pointer"
                   >
@@ -256,19 +248,11 @@ export const DownloadsView: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleShare(rec)}
+                    onClick={(e) => { e.stopPropagation(); void handleShare(rec); }}
                     title="Share"
                     className="rounded-lg border p-2 transition-colors border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
                   >
                     <Share2 className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingDelete(rec)}
-                    title="Delete"
-                    className="rounded-lg border p-2 transition-colors border-slate-200 text-red-500 hover:bg-red-50 dark:border-slate-700 dark:text-red-300 dark:hover:bg-red-950/40 cursor-pointer"
-                  >
-                    <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
               </div>
@@ -277,54 +261,14 @@ export const DownloadsView: React.FC = () => {
         </div>
       )}
 
-      {confirmOpen && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-5">
-            <div className="flex items-start justify-between gap-3">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                {confirmClear ? 'Clear all downloads?' : 'Delete this download?'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setPendingDelete(null);
-                  setConfirmClear(false);
-                }}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                title="Cancel"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-              {confirmClear
-                ? 'Every file saved in Downloads will be removed from this device. This cannot be undone.'
-                : `"${pendingDelete?.filename}" will be removed from the app's Downloads. This cannot be undone.`}
-            </p>
-            <div className="mt-5 flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setPendingDelete(null);
-                  setConfirmClear(false);
-                }}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void (confirmClear ? handleConfirmClear() : handleConfirmDelete())
-                }
-                className="flex-1 py-2.5 rounded-xl bg-red-600 text-white text-sm font-bold hover:bg-red-500 transition-colors cursor-pointer"
-              >
-                {confirmClear ? 'Clear all' : 'Delete'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {preview ? (
+        <DownloadPreviewModal
+          rec={preview}
+          onClose={() => setPreview(null)}
+          onDownload={handleDownloadAgain}
+          onShare={(r) => void handleShare(r)}
+        />
+      ) : null}
     </div>
   );
 };

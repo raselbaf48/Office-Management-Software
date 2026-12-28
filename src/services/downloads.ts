@@ -27,7 +27,7 @@ export interface StoredDownload {
 const DB_NAME = 'office-management-downloads';
 const DB_VERSION = 1;
 const STORE = 'downloads';
-const MAX_RECORDS_PER_OWNER = 100;
+export const MAX_RECORDS_PER_OWNER = 20;
 
 function currentOwnerKey(): string {
   try {
@@ -128,9 +128,20 @@ export async function recordDownload(blob: Blob, filename: string): Promise<void
 export async function listDownloads(): Promise<StoredDownload[]> {
   const owner = currentOwnerKey();
   const all = await tx<StoredDownload[]>('readonly', (store) => store.getAll());
-  return (all ?? [])
+  const mine = (all ?? [])
     .filter((rec) => rec.owner === owner)
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  // Only the latest 20 are kept/shown; prune anything older on load too
+  // (covers records stored before the cap was lowered to 20).
+  if (mine.length > MAX_RECORDS_PER_OWNER) {
+    const excess = mine.slice(MAX_RECORDS_PER_OWNER);
+    try {
+      await tx('readwrite', (store) => {
+        excess.forEach((rec) => store.delete(rec.id));
+      });
+    } catch {}
+  }
+  return mine.slice(0, MAX_RECORDS_PER_OWNER);
 }
 
 export async function removeDownload(id: string): Promise<void> {
