@@ -573,6 +573,8 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
       weeklyTargetsByTable: ratioPeriodMode === 'WEEKLY' ? weeklyTargetsByTable : undefined,
       flightKeys: flights,
       offDayIndices: activeColumns.map((c, i) => (c.isOffDay ? i : -1)).filter((i) => i >= 0),
+      fridayIndices: activeColumns.map((c, i) => (c.dayShort === 'Fri' ? i : -1)).filter((i) => i >= 0),
+      saturdayIndices: activeColumns.map((c, i) => (c.dayShort === 'Sat' ? i : -1)).filter((i) => i >= 0),
       modeByTableId: {},
     });
     handleRatioCalculated(allocatedMatrix);
@@ -611,6 +613,8 @@ export const DutyRatioMatrixView: React.FC<DutyRatioMatrixViewProps> = ({
       weeklyTargetsByTable: ratioPeriodMode === 'WEEKLY' ? weeklyTargetsByTable : undefined,
       flightKeys: flights,
       offDayIndices: activeColumns.map((c, i) => (c.isOffDay ? i : -1)).filter((i) => i >= 0),
+      fridayIndices: activeColumns.map((c, i) => (c.dayShort === 'Fri' ? i : -1)).filter((i) => i >= 0),
+      saturdayIndices: activeColumns.map((c, i) => (c.dayShort === 'Sat' ? i : -1)).filter((i) => i >= 0),
       modeByTableId: overrides,
     });
     handleRatioCalculated(allocatedMatrix);

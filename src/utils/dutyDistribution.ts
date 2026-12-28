@@ -270,6 +270,8 @@ export interface AutoAllocateOptions {
   weeklyTargetsByTable?: Record<string, Partial<Record<FlightName, number>>>;
   flightKeys?: FlightName[];
   offDayIndices?: number[]; // positions in the allocation period that are weekly/govt off days
+  fridayIndices?: number[]; // positions that are Fridays (off-day Fri/Sat balance)
+  saturdayIndices?: number[]; // positions that are Saturdays (off-day Fri/Sat balance)
   onlyTableId?: string; // allocate only this duty; all other duties stay exactly as they are
   modeByTableId?: Record<string, AllocationMode>; // per-duty mode override; rest use overall mode
 }
@@ -295,6 +297,11 @@ export function autoAllocateDutyMatrix(
     : Array.from({ length: 31 }, (_, i) => i);
   const numDays = Math.max(1, activeDayIndices.length);
   const offDayPosSet = new Set<number>((options?.offDayIndices || []).filter((i) => i >= 0 && i < numDays));
+  // Off-day Fri/Sat balance (user rule): a flight's off-day duties split
+  // evenly between Friday and Saturday — 4 off-day duties = 2 Fri + 2 Sat,
+  // 5 = 3/2, 3 = 2/1 (difference at most 1) for every flight.
+  const fridayPosSet = new Set<number>((options?.fridayIndices || []).filter((i) => i >= 0 && i < numDays));
+  const saturdayPosSet = new Set<number>((options?.saturdayIndices || []).filter((i) => i >= 0 && i < numDays));
   const lastDayPos = activeDayIndices.indexOf(30); // 31st of the month, if in period
   const onlyTableId = options?.onlyTableId;
 
@@ -859,6 +866,12 @@ export function autoAllocateDutyMatrix(
           const offDayCount = offDayPosSet.size > 0
             ? Array.from(offDayPosSet).reduce((s, pos) => s + (dailyFlightLoad[fl][pos] || 0), 0)
             : 0;
+          const fridayCount = fridayPosSet.size > 0
+            ? Array.from(fridayPosSet).reduce((s, pos) => s + (dailyFlightLoad[fl][pos] || 0), 0)
+            : 0;
+          const saturdayCount = saturdayPosSet.size > 0
+            ? Array.from(saturdayPosSet).reduce((s, pos) => s + (dailyFlightLoad[fl][pos] || 0), 0)
+            : 0;
           const grandTotal = flights.reduce((s, f) => s + (flightPeriodTotals[f] || 0), 0);
           const lastDayShare = grandTotal > 0 ? (flightPeriodTotals[fl] || 0) / grandTotal : 0;
           const lim = flightDailyLimits[fl];
@@ -886,6 +899,8 @@ export function autoAllocateDutyMatrix(
             maxPkgBlock,
             crossAdj,
             offDayCount,
+            fridayCount,
+            saturdayCount,
             lastDayShare,
             lastDayCount: lastDayPos >= 0 ? (dailyFlightLoad[fl][lastDayPos] || 0) : 0,
             load,
@@ -1092,6 +1107,15 @@ export function autoAllocateDutyMatrix(
             const aOffRatio = a.offDayCount / Math.max(1, flightPeriodTotals[a.fl] || 0);
             const bOffRatio = b.offDayCount / Math.max(1, flightPeriodTotals[b.fl] || 0);
             if (Math.abs(aOffRatio - bOffRatio) > 0.001) return aOffRatio - bOffRatio;
+          }
+
+          // Fri/Sat balance: on a Friday prefer the flight whose Friday
+          // count is furthest below its Saturday count (and vice versa),
+          // so each flight's off-day duties end up split evenly Fri/Sat.
+          if ((fridayPosSet.has(d) || saturdayPosSet.has(d)) && a.onStreak === b.onStreak) {
+            const aLean = fridayPosSet.has(d) ? a.fridayCount - a.saturdayCount : a.saturdayCount - a.fridayCount;
+            const bLean = fridayPosSet.has(d) ? b.fridayCount - b.saturdayCount : b.saturdayCount - b.fridayCount;
+            if (aLean !== bLean) return aLean - bLean;
           }
 
           // 31st: flights with more total duty get proportionally more, never all of it
@@ -2191,6 +2215,22 @@ export function autoAllocateDutyMatrix(
     return n;
   };
   const totalGapPairs = () => flights.reduce((s, fl) => s + gapPairCount(fl), 0);
+  // Fri/Sat off-day balance (user rule): each flight's off-day duties split
+  // evenly between Friday and Saturday — 4 = 2 Fri + 2 Sat, 5 = 3/2,
+  // 3 = 2/1; |Fri - Sat| <= 1 per flight. Near-hard penalty so later
+  // repairs do not trade it away; quota/daily req/cell-cap/forbidden
+  // runs/low-total gap still outrank it (larger penalties + guards).
+  const friSatCounts = (fl: FlightName) => ({
+    fri: Array.from(fridayPosSet).reduce((sum, pos) => sum + (dailyFlightLoad[fl][pos] || 0), 0),
+    sat: Array.from(saturdayPosSet).reduce((sum, pos) => sum + (dailyFlightLoad[fl][pos] || 0), 0),
+  });
+  const friSatPenOf = (fl: FlightName) => {
+    if (fridayPosSet.size === 0 || saturdayPosSet.size === 0) return 0;
+    const { fri, sat } = friSatCounts(fl);
+    const excess = Math.max(0, Math.abs(fri - sat) - 1);
+    return excess * excess * 3000;
+  };
+  const friSatPen = () => flights.reduce((sum, fl) => sum + friSatPenOf(fl), 0);
 
   // Step 8: Cross-duty gap repair — a flight whose total duty allows gaps must not
   // get different duties on consecutive days with no gap day in between.
@@ -2312,6 +2352,7 @@ export function autoAllocateDutyMatrix(
       // Low-total flights: consecutive presence days are near-hard
       // forbidden (above daily-band priority), package blocks exempt.
       c += gapPairCount(fl) * 6000;
+      c += friSatPenOf(fl);
       return c;
     };
     for (let iter = 0; iter < 300; iter++) {
@@ -2583,6 +2624,7 @@ export function autoAllocateDutyMatrix(
       // Low-total flights: consecutive presence days are near-hard
       // forbidden (above daily-band priority), package blocks exempt.
       c += gapPairCount(fl) * 6000;
+      c += friSatPenOf(fl);
       // 31st hard/easy balance (see thirtyFirstCostOf): hard duties fall
       // in a similar ratio on every regular flight; only a very-low-total
       // flight is restricted to the easiest duty.
@@ -3048,6 +3090,66 @@ export function autoAllocateDutyMatrix(
         dailyFlightLoad[best.f2][best.d2] -= 1; dailyFlightLoad[best.f2][lastDayPos] += 1;
       }
     };
+    // Fri/Sat off-day balance repair: same-table day swap between a
+    // Friday-heavy flight (gives a Friday, takes a Saturday) and another
+    // flight (the reverse) preserves every quota and daily requirement.
+    // Accept only swaps that strictly reduce total Fri/Sat excess without
+    // increasing cell-cap, low-total gap or band violation, and without
+    // creating a forbidden run (block delta < 4000). Priority: quota/daily
+    // req/cell-cap/forbidden run/gap/band above this balance.
+    const friSatRepair = () => {
+      if (fridayPosSet.size === 0 || saturdayPosSet.size === 0) return;
+      const bandViolation = () => flights.reduce((sum, fl) => {
+        const lim = flightDailyLimits[fl];
+        if (!lim) return sum;
+        return sum + dailyFlightLoad[fl].reduce((a, v) => a + Math.max(0, v - lim.max) + Math.max(0, lim.min - v), 0);
+      }, 0);
+      const swap = (tb: WorkTable, f1: FlightName, d1: number, f2: FlightName, d2: number, dir: 1 | -1) => {
+        tb.data[f1][d1] -= dir; tb.data[f1][d2] += dir;
+        tb.data[f2][d2] -= dir; tb.data[f2][d1] += dir;
+        dailyFlightLoad[f1][d1] -= dir; dailyFlightLoad[f1][d2] += dir;
+        dailyFlightLoad[f2][d2] -= dir; dailyFlightLoad[f2][d1] += dir;
+      };
+      for (let round = 0; round < 60 && friSatPen() > 0; round++) {
+        const pen0 = friSatPen();
+        const band0 = bandViolation();
+        let best: { tb: WorkTable; f1: FlightName; d1: number; f2: FlightName; d2: number; gain: number; cost: number } | null = null;
+        for (const tb of tables) {
+          for (const f1 of flights) {
+            const c1 = friSatCounts(f1);
+            if (Math.abs(c1.fri - c1.sat) <= 1) continue;
+            const heavyDays = c1.fri > c1.sat ? Array.from(fridayPosSet) : Array.from(saturdayPosSet);
+            const lightDays = c1.fri > c1.sat ? Array.from(saturdayPosSet) : Array.from(fridayPosSet);
+            for (const d1 of heavyDays) {
+              if ((tb.data[f1]?.[d1] || 0) === 0) continue;
+              for (const f2 of flights) {
+                if (f2 === f1) continue;
+                for (const d2 of lightDays) {
+                  if ((tb.data[f2]?.[d2] || 0) === 0) continue;
+                  const cellBefore = cellCapPen(tb, f1) + cellCapPen(tb, f2);
+                  const blockBefore = blockPen(tb, f1) + blockPen(tb, f2);
+                  const gapBefore = gapPairCount(f1) + gapPairCount(f2);
+                  swap(tb, f1, d1, f2, d2, 1);
+                  const gain = pen0 - friSatPen();
+                  const cellDelta = (cellCapPen(tb, f1) + cellCapPen(tb, f2)) - cellBefore;
+                  const blockDelta = (blockPen(tb, f1) + blockPen(tb, f2)) - blockBefore;
+                  const gapDelta = (gapPairCount(f1) + gapPairCount(f2)) - gapBefore;
+                  const bandDelta = bandViolation() - band0;
+                  const cost = loadCost(f1, true) + loadCost(f2, true) + blockDelta;
+                  swap(tb, f1, d1, f2, d2, -1);
+                  if (gain > 0 && cellDelta <= 0 && gapDelta <= 0 && bandDelta <= 0 && blockDelta < 4000 &&
+                    (!best || gain > best.gain || (gain === best.gain && cost < best.cost))) {
+                    best = { tb, f1, d1, f2, d2, gain, cost };
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (!best) break;
+        swap(best.tb, best.f1, best.d1, best.f2, best.d2, 1);
+      }
+    };
     for (let cycle = 0; cycle < 2; cycle++) {
       runRepair();
       bandRepair();
@@ -3055,9 +3157,11 @@ export function autoAllocateDutyMatrix(
     }
     gapRepair();
     thirtyFirstRepair();
+    friSatRepair();
     cellCapRepair();
     gapRepair();
     thirtyFirstRepair();
+    friSatRepair();
 
   }
 
