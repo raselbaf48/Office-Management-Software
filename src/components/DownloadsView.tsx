@@ -11,7 +11,12 @@ import {
   Inbox,
   Share2,
 } from 'lucide-react';
-import { isNativeAppShell, isWailsShell, triggerFileDownload } from '../utils/nativeBridge';
+import {
+  isNativeAppShell,
+  isWailsShell,
+  shareFileNative,
+  triggerFileDownload,
+} from '../utils/nativeBridge';
 import {
   formatBytes,
   listDownloads,
@@ -87,6 +92,8 @@ export const DownloadsView: React.FC = () => {
   const handleShare = async (rec: StoredDownload) => {
     setShareNotice('');
     try {
+      // Android app v1.8+: native share sheet via the shell bridge.
+      if (await shareFileNative(rec.blob, rec.filename)) return;
       const file = new File([rec.blob], rec.filename, { type: rec.mimeType });
       const nav = navigator as Navigator & {
         canShare?: (data: { files: File[] }) => boolean;

@@ -26,7 +26,10 @@ import android.webkit.JavascriptInterface;
 import android.widget.Toast;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.OutputStream;
 
 /**
@@ -191,6 +194,50 @@ public class MainActivity extends BridgeActivity {
                 notifyDownloaded(filename, uri, mime);
             } catch (Exception e) {
                 showToast("Download failed: " + e.getMessage());
+            }
+        }
+
+        /**
+         * Share an exported file through the Android share sheet: decode
+         * to cacheDir/shared/<filename>, hand out a FileProvider URI and
+         * fire ACTION_SEND with a chooser. The WebView itself cannot
+         * share files (navigator.share is unsupported there).
+         */
+        @JavascriptInterface
+        public void shareFile(String base64, String filename, String mimeType) {
+            try {
+                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                String mime =
+                    mimeType != null && !mimeType.isEmpty()
+                        ? mimeType
+                        : "application/octet-stream";
+                String safeName =
+                    filename == null || filename.trim().isEmpty()
+                        ? "shared-file"
+                        : filename.replaceAll("[\\\\/:*?\"<>|]", "_");
+                File dir = new File(getCacheDir(), "shared");
+                if (!dir.exists()) {
+                    dir.mkdirs();
+                }
+                File file = new File(dir, safeName);
+                FileOutputStream out = new FileOutputStream(file);
+                out.write(bytes);
+                out.close();
+                Uri uri = FileProvider.getUriForFile(
+                    MainActivity.this,
+                    getPackageName() + ".fileprovider",
+                    file
+                );
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType(mime);
+                send.putExtra(Intent.EXTRA_STREAM, uri);
+                send.putExtra(Intent.EXTRA_SUBJECT, safeName);
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Intent chooser = Intent.createChooser(send, "Share file");
+                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(() -> startActivity(chooser));
+            } catch (Exception e) {
+                showToast("Share failed: " + e.getMessage());
             }
         }
 

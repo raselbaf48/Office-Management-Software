@@ -22,6 +22,20 @@ export interface NativeDownloaderBridge {
   downloadUpdate?: (apkUrl: string) => void;
   getDistributionChannel?: () => string;
   setLauncherOffice?: (office: string) => void;
+  shareFile?: (base64: string, filename: string, mimeType: string) => void;
+}
+
+/**
+ * Share a file through the Android shell (v1.8+): the native side writes
+ * it to cache and opens the Android share sheet. Returns false on web /
+ * old APKs without the method so callers can fall back to Web Share.
+ */
+export async function shareFileNative(blob: Blob, filename: string): Promise<boolean> {
+  const bridge = getNativeBridge();
+  if (typeof bridge?.shareFile !== 'function') return false;
+  const base64 = await blobToBase64(blob);
+  bridge.shareFile(base64, filename, blob.type || 'application/octet-stream');
+  return true;
 }
 
 export function getNativeBridge(): NativeDownloaderBridge | null {

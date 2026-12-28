@@ -116,3 +116,14 @@ resource-link step runs through Gradle; the rest is manual.
   daily-balance fix; this release keeps Android version in step per +0.1 rule).
 - Verified: badging v6/1.7, cert SHA-256 matches, resources.arsc Stored,
   dex class-def diff vs v1.6 = 5082/5082, 0 missing/extra.
+
+## v1.8 (2026-12-28) — native Share bridge + login Version label
+- versionCode 7 / versionName 1.8, `OfficeManagement-v18.apk`, size 6,346,547,
+  MD5 `1e4f759b0d5c7e0f98b471708dd966b5`, same keystore/cert.
+- Bridge `shareFile(base64, filename, mimeType)`: writes cacheDir/shared/,
+  FileProvider URI (provider already in manifest), ACTION_SEND chooser.
+  Web Downloads/Preview Share uses it first (shareFileNative), then Web Share.
+- Login portal shows Version label again (native getVersionName, else
+  app-version.json).
+- Verified: badging v7/1.8, cert SHA-256 matches, resources.arsc Stored,
+  dex class-def diff vs v1.7 = 5082 -> 5083, 0 missing (1 extra lambda).

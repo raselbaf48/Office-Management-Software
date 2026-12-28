@@ -106,6 +106,35 @@ interface UserLoginGateProps {
   onAuthenticated: () => void;
 }
 
+/** Small version label on the login portal: installed app version inside
+ * the Android shell, otherwise the published version from app-version.json. */
+const LoginVersionLabel: React.FC = () => {
+  const [version, setVersion] = useState('');
+  useEffect(() => {
+    const native = getNativeBridge()?.getVersionName?.();
+    if (native) {
+      setVersion(native);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/app-version.json?t=${Date.now()}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j) => {
+        if (!cancelled && j?.versionName) setVersion(String(j.versionName));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  if (!version) return null;
+  return (
+    <p className="text-center text-[11px] font-semibold tracking-wider text-slate-400 dark:text-slate-500">
+      Version {version}
+    </p>
+  );
+};
+
 export const UserLoginGate: React.FC<UserLoginGateProps> = ({
   airmen,
   onAuthenticated,
@@ -2802,6 +2831,8 @@ export const UserLoginGate: React.FC<UserLoginGateProps> = ({
               />
 
               <AppDownloadBlock />
+
+              <LoginVersionLabel />
 
               <div className="flex flex-col items-center space-y-2.5 mt-3">
                 <button
