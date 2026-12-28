@@ -39,6 +39,7 @@ import {
 import { UserRole } from '../types';
 import { UserSession } from '../utils/authSession';
 import { getActiveOfficeIdentity, doesOfficeHaveFlights, isDefault155UasuOffice } from '../firebase';
+import { getNativeBridge } from '../utils/nativeBridge';
 
 export type SidebarTab =
   | 'overview'
@@ -100,6 +101,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
     schedule: true,
   });
   const [officeIdentity, setOfficeIdentity] = useState(() => getActiveOfficeIdentity());
+  const [appVersion, setAppVersion] = useState<string>(() => {
+    try {
+      const native = getNativeBridge()?.getVersionName?.();
+      if (native) return `v${native}`;
+    } catch {}
+    return 'v1.8';
+  });
+
+  React.useEffect(() => {
+    try {
+      if (getNativeBridge()?.getVersionName?.()) return;
+    } catch {}
+    let cancelled = false;
+    fetch(`/app-version.json?_t=${Date.now()}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d?.versionName) setAppVersion(`v${d.versionName}`);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   React.useEffect(() => {
     const syncIdentity = () => setOfficeIdentity(getActiveOfficeIdentity());
@@ -521,7 +543,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="px-3 py-2 bg-[#dff0e7] dark:bg-[#042013] border-t border-[#cde7d8] dark:border-[#093c24] shrink-0">
             <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-emerald-300/60">
               <span className="font-semibold truncate">{officeIdentity.officeName}</span>
-              <span className="text-[10px] text-[#059669] dark:text-emerald-400/70 font-mono font-bold">v2.5</span>
+              <span className="text-[10px] text-[#059669] dark:text-emerald-400/70 font-mono font-bold">{appVersion}</span>
             </div>
           </div>
         )}

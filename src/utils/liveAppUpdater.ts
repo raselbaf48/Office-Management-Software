@@ -212,7 +212,7 @@ export function initLiveAppUpdater(): void {
   // 1. Register / update Service Worker with updateViaCache: 'none'
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker
-      .register('/sw.js?v=28', { updateViaCache: 'none' })
+      .register('/sw.js?v=32', { updateViaCache: 'none' })
       .then((reg) => {
         swReg = reg;
         reg.update().catch(() => {});
@@ -270,8 +270,17 @@ export function initLiveAppUpdater(): void {
     void checkServerBuildVersion();
   };
 
-  // Initial baseline check
+  // Initial baseline check — also compare the running bundle against the
+  // live index.html shortly after init and on load, so a stale installed
+  // PWA (old cached shell) shows the Update overlay without needing a
+  // focus/visibility change first.
   void checkServerBuildVersion();
+  setTimeout(() => { void checkHtmlBundleUpdate(); }, 3000);
+  if (document.readyState === 'complete') {
+    void checkHtmlBundleUpdate();
+  } else {
+    window.addEventListener('load', () => { void checkHtmlBundleUpdate(); }, { once: true });
+  }
 
   // Check whenever user returns to the Live App or opens the installed PWA from background
   document.addEventListener('visibilitychange', () => {
