@@ -55,10 +55,13 @@ export const DownloadPreviewModal: React.FC<{
     let cancelled = false;
     (async () => {
       try {
-        const pdfjs = await import('pdfjs-dist');
-        const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url'))
-          .default as string;
-        pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+        // pdf.js from CDN (app shell is online anyway); bundling it made
+        // the Cloudflare build fail, so it is loaded only on preview.
+        const pdfjsUrl =
+          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs';
+        const pdfjs = await import(/* @vite-ignore */ pdfjsUrl);
+        pdfjs.GlobalWorkerOptions.workerSrc =
+          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs';
         const data = new Uint8Array(await rec.blob.arrayBuffer());
         const pdf = await pdfjs.getDocument({ data }).promise;
         if (cancelled) return;
