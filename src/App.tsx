@@ -83,6 +83,7 @@ const loadSettingsModal = () => import('./components/SettingsModal').then((m) =>
 const loadAdminPasscodeModal = () => import('./components/AdminPasscodeModal').then((m) => ({ default: m.AdminPasscodeModal }));
 const loadStandaloneBackupPage = () => import('./components/StandaloneBackupPage').then((m) => ({ default: m.StandaloneBackupPage }));
 const loadDownloadsView = () => import('./components/DownloadsView').then((m) => ({ default: m.DownloadsView }));
+const loadTdyFormsView = () => import('./components/TdyFormsView').then((m) => ({ default: m.TdyFormsView }));
 const NominalRoll = React.lazy(loadNominalRoll);
 const FlightsMiniView = React.lazy(loadFlightsMiniView);
 const LeaveRegisterView = React.lazy(loadLeaveRegisterView);
@@ -101,12 +102,13 @@ const SettingsModal = React.lazy(loadSettingsModal);
 const AdminPasscodeModal = React.lazy(loadAdminPasscodeModal);
 const StandaloneBackupPage = React.lazy(loadStandaloneBackupPage);
 const DownloadsView = React.lazy(loadDownloadsView);
+const TdyFormsView = React.lazy(loadTdyFormsView);
 
 // User rule (2026-12-17): login-এর পর সব option auto load হয়ে যাবে, option বদলালে
 // "লোড হচ্ছে..." screen আসবে না। তাই login হলেই সব lazy chunk idle সময়ে একে একে
 // preload করা হয়; Suspense fallback-ও খালি (কোনো spinner screen নয়)।
 const preloadAllLazyChunks = () => {
-  const loaders = [loadNominalRoll, loadFlightsMiniView, loadLeaveRegisterView, loadTdyRegisterView, loadDeploymentRegisterView, loadIdaCenterDutyView, loadMonthlyDutyRegister, loadDutyRosterPeriodView, loadDutyRatioMatrixView, loadDutyAnalytics, loadDutyConflictMonitor, loadAirmanProfileModal, loadAddEditAirmanModal, loadPdfDutyImportModal, loadSettingsModal, loadAdminPasscodeModal, loadStandaloneBackupPage, loadDownloadsView];
+  const loaders = [loadNominalRoll, loadFlightsMiniView, loadLeaveRegisterView, loadTdyRegisterView, loadDeploymentRegisterView, loadIdaCenterDutyView, loadMonthlyDutyRegister, loadDutyRosterPeriodView, loadDutyRatioMatrixView, loadDutyAnalytics, loadDutyConflictMonitor, loadAirmanProfileModal, loadAddEditAirmanModal, loadPdfDutyImportModal, loadSettingsModal, loadAdminPasscodeModal, loadStandaloneBackupPage, loadDownloadsView, loadTdyFormsView];
   let i = 0;
   const schedule = (fn: () => void) => {
     const ric = (window as any).requestIdleCallback as ((cb: () => void, opts?: any) => void) | undefined;
@@ -1208,6 +1210,12 @@ export default function App() {
             onViewProfile={(a, config) => setSelectedAirmanProfile({ airman: a, ...config })}
           />
         );
+      case "tdy-movement-offr":
+        return <TdyFormsView kind="offr" airmen={airmen} />;
+      case "tdy-movement-airmen":
+        return <TdyFormsView kind="airmen" airmen={airmen} />;
+      case "tdy-prottayon":
+        return <TdyFormsView kind="prottayon" airmen={airmen} />;
       case "attachment-register":
         return (
           <DeploymentRegisterView

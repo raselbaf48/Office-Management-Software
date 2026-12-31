@@ -158,6 +158,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         return { category: 'WORKFORCE', title: 'Leave Register' };
       case 'tdy-register':
         return { category: 'WORKFORCE', title: 'TDY Register' };
+      case 'tdy-movement-offr':
+        return { category: 'TDY', title: 'Movement Form - Offr' };
+      case 'tdy-movement-airmen':
+        return { category: 'TDY', title: 'Movement Form - Airmen/MODC' };
+      case 'tdy-prottayon':
+        return { category: 'TDY', title: 'প্রত্যয়ন পত্র' };
       case 'attachment-register':
         return { category: 'WORKFORCE', title: 'Deployment Register' };
       case 'ida-center':

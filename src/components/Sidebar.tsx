@@ -51,6 +51,9 @@ export type SidebarTab =
   | 'biodata-register'
   | 'leave-register'
   | 'tdy-register'
+  | 'tdy-movement-offr'
+  | 'tdy-movement-airmen'
+  | 'tdy-prottayon'
   | 'attachment-register'
   | 'ida-center'
   | 'register'
@@ -100,6 +103,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     workforce: true,
     schedule: true,
   });
+  const [tdyOpen, setTdyOpen] = useState(false);
   const [officeIdentity, setOfficeIdentity] = useState(() => getActiveOfficeIdentity());
   const [appVersion, setAppVersion] = useState<string>(() => {
     try {
@@ -191,6 +195,67 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
       </button>
+    );
+  };
+
+
+  const TDY_TABS: SidebarTab[] = ['tdy-register', 'tdy-movement-offr', 'tdy-movement-airmen', 'tdy-prottayon'];
+  const renderSubNavButton = (tab: SidebarTab, label: string, forceExpanded: boolean = false) => {
+    const isActive = activeTab === tab;
+    return (
+      <button type="button" key={tab} onClick={() => handleSelectTab(tab)} title={label}
+        className={`w-full flex items-center pl-9 pr-3 py-2 rounded-xl text-[11px] font-bold transition-colors cursor-pointer border ${
+          isActive
+            ? 'bg-gradient-to-r from-[#059669] to-[#0d9488] dark:from-emerald-500 dark:to-teal-600 text-white border-emerald-500/40 shadow-md'
+            : 'bg-white/70 dark:bg-[#084228]/40 text-slate-700 dark:text-emerald-100 hover:bg-emerald-50 dark:hover:bg-[#0b4a2d] border-[#d6eadf] dark:border-[#0d5635]/50'
+        }`}>
+        <span className="truncate">{label}</span>
+      </button>
+    );
+  };
+
+  const renderTdyGroup = (isMobileDrawer: boolean) => {
+    const isCollapsed = isMobileDrawer ? false : collapsed;
+    const groupActive = TDY_TABS.includes(activeTab);
+    if (isCollapsed) {
+      return (
+        <>
+          {renderNavButton('tdy-register', <FileText className="w-4 h-4 shrink-0" />, 'TDY Register', 'TDY Register', undefined, isMobileDrawer)}
+          {renderNavButton('tdy-movement-offr', <FileText className="w-4 h-4 shrink-0" />, 'Movement Form - Offr', 'Movement Form - Offr', undefined, isMobileDrawer)}
+          {renderNavButton('tdy-movement-airmen', <FileText className="w-4 h-4 shrink-0" />, 'Movement Form - Airmen/MODC', 'Movement Form - Airmen/MODC', undefined, isMobileDrawer)}
+          {renderNavButton('tdy-prottayon', <FileText className="w-4 h-4 shrink-0" />, 'প্রত্যয়ন পত্র', 'প্রত্যয়ন পত্র', undefined, isMobileDrawer)}
+        </>
+      );
+    }
+    const open = tdyOpen || groupActive;
+    return (
+      <div>
+        <button type="button" onClick={() => setTdyOpen(!open)} title="TDY"
+          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer border ${
+            groupActive
+              ? 'bg-emerald-100 dark:bg-[#0b4a2d] text-emerald-950 dark:text-white border-emerald-300 dark:border-[#11643d]'
+              : 'bg-white dark:bg-[#084228]/50 text-slate-700 dark:text-emerald-100 hover:bg-emerald-50/80 dark:hover:bg-[#0b4a2d] border-[#d6eadf] dark:border-[#0d5635]/50'
+          }`}>
+          <span className="flex items-center min-w-0">
+            <FileText className="w-4 h-4 shrink-0 text-slate-600 dark:text-emerald-300" />
+            <span className="ml-3 truncate">TDY</span>
+          </span>
+          <motion.span animate={{ rotate: open ? 0 : -90 }} transition={{ duration: 0.25 }}>
+            <ChevronDown className="w-3.5 h-3.5" />
+          </motion.span>
+        </button>
+        <AnimatePresence initial={false}>
+          {open && (
+            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }} className="mt-1.5 space-y-1.5 overflow-hidden">
+              {renderSubNavButton('tdy-register', 'TDY Register', isMobileDrawer)}
+              {renderSubNavButton('tdy-movement-offr', 'Movement Form - Offr', isMobileDrawer)}
+              {renderSubNavButton('tdy-movement-airmen', 'Movement Form - Airmen/MODC', isMobileDrawer)}
+              {renderSubNavButton('tdy-prottayon', 'প্রত্যয়ন পত্র', isMobileDrawer)}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     );
   };
 
@@ -402,7 +467,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     conflictCount > 0
                   )}
                   {renderNavButton('leave-register', <Users className="w-4 h-4 shrink-0" />, 'Leave Register', 'Leave Register (Casual & Annual Leave)', undefined, isMobileDrawer)}
-                  {renderNavButton('tdy-register', <FileText className="w-4 h-4 shrink-0" />, 'TDY Register', 'TDY Register (Temporary Duty Outstation)', undefined, isMobileDrawer)}
+                  {renderTdyGroup(isMobileDrawer)}
                   {isDefault155UasuOffice() &&
                     renderNavButton('attachment-register', <FileText className="w-4 h-4 shrink-0" />, 'Deployment Register', 'Deployment Register (Bake & Bite, Canteen, Custom)', undefined, isMobileDrawer)}
                   {isAdminOrSuper && renderNavButton('duty-ratio', <Sliders className="w-4 h-4 shrink-0" />, 'Duty Ratio Matrix', 'Duty Ratio Matrix', undefined, isMobileDrawer)}
